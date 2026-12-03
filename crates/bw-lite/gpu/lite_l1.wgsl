@@ -1,7 +1,8 @@
-// BW-lite L1 as native WGSL, v2: a bit-exact port of `bw_lite::{lane_act, lane_sep, lane_damage, lane_react}`
-// (crates/bw-lite/src/lib.rs). Template: the host replaces {{G}} (games per workgroup) and {{WG}} (= 32 * G).
+// BW-lite L1 as native WGSL, v3: a bit-exact port of `bw_lite::{lane_act, lane_sep, lane_damage, lane_react}`
+// (crates/bw-lite/src/lib.rs). Template: the host replaces {{G}} (games per workgroup), {{WG}} (= 32 * G), {{FL_N}}
+// (bullet-flight table entries per weapon) and {{CELLS}} (whether any ground peer scan can find a peer).
 // Requires wgpu `SUBGROUP` + `SUBGROUP_BARRIER` and a subgroup size of 32 (Apple simdgroup); the kernel reports its
-// subgroup size in out word 6 and the host rejects anything but 32.
+// subgroup size in out word O_SGS and does nothing else unless it is 32.
 //
 // One game = one subgroup (32 lanes = 32 unit slots). Lanes of a game only ever talk to each other, so every
 // synchronisation is a `subgroupBarrier` and every game loops independently: no workgroup barrier, no stop flag.
@@ -23,6 +24,16 @@
 //   s_ev    the lane's two hit events, 16 bits each: (tgt + 1) | w << 6 | stage << 7 | shooter ty << 9; 0 = none
 //   s_dim   static bounding box dl | du << 8 | dr << 16 | dd << 24 (written once; separation reads it instead of
 //           s_meta, so damage may rewrite s_meta without a barrier after separation)
+//
+// Ground peer scans (block, separation) are pre-filtered by coarse cells without any shared memory: each lane ballots
+// the 3 low bits of its own cell column and row (6 ballots), and any lane then forms "peers in cell c" with a few
+// ANDs (`near_mask`). The mask is a superset of the exact box test, which is still applied to every surviving bit.
+// CELLS is a compile-time constant because the filter costs about a fifth of the throughput of an all-air scenario
+// even when its run-time guard is never taken (it changes the compiled kernel, not the executed path).
+//
+// No hardware division on the per-frame paths: `dir_of` compares products against the atan thresholds, `halt_px` uses
+// a host reciprocal with an exact integer correction, bullet flight and stage damage are host-built tables.
+// `table_check` evaluates all four over host-chosen inputs so the host can compare them with the CPU reference.
 //
 // Frame: act -> SB1 -> [sep] -> write s_pos, damage, write s_meta, ballots -> SB2 -> react.
 //   act    reads s_pos, s_meta, s_dim        writes s_apos, s_ev
@@ -61,7 +72,20 @@ const UNIT_WORDS: u32 = 39u;
 // Tables in the uniform (constant) address space. Each `bw_lite::TypeRow` is padded by the host to 48 words =
 // 12 vec4: words 0..15 the scalars (dims dl, du, dr, dd = vec4 3), then weapon w at vec4 4 + 4 w (15 fields + pad).
 // dir: OpenBW DIRECTION_TABLE as (x[2i], y[2i], x[2i+1], y[2i+1]); tan: TAN_TABLE.
-struct Tabs { rows: array<vec4<i32>, 96>, dir: array<vec4<i32>, 128>, tan: array<vec4<u32>, 16> }
+// tan: TAN_TABLE[i] + 1 (the 64th, infinite, entry is unused). sdmg: raw hit damage max(dmg / {1,3,9}, 128) at
+// (type * 2 + weapon) * 3 + stage. flight: `flight_frames` as bytes at (type * 2 + weapon) * FL_N + need_px.
+// Row word 0 (the unit id in `TypeRow`, unused here) holds the f32 bits of 1 / acc for types that coast, else 0.
+struct Tabs { rows: array<vec4<i32>, 96>, dir: array<vec4<i32>, 128>, tan: array<vec4<u32>, 16>, sdmg: array<vec4<i32>, 12>, flight: array<vec4<u32>, 512> }
+const FL_N: u32 = {{FL_N}}u;
+const CELLS: bool = {{CELLS}};
+// out words per game: two episode records of EP words (frames, survivors 0, survivors 1, survivor hp sum, state hash),
+// then episodes done, frames simulated, subgroup size, position-overflow flag
+const OUT: u32 = 16u;
+const EP: u32 = 5u;
+const O_EPS: u32 = 10u;
+const O_SIM: u32 = 11u;
+const O_SGS: u32 = 12u;
+const O_OVF: u32 = 13u;
 const R_ARMOR: u32 = 4u;
 const R_SIZE: u32 = 5u;
 const R_HAS_SHIELD: u32 = 3u;
@@ -96,6 +120,9 @@ struct Params {
     sep_k: i32, air_k: i32, dmg_off: i32, fly_off: i32, fly_turn8: i32, miss: i32, retaliate: i32, walk_pct: i32,
     block: i32, block_slack: i32, bounce_first: i32, bounce_off: i32, hit_margin: i32, aoe: i32, aoe_r: i32,
     halt_range: i32, auto_latest: i32, hyst: i32, box_find: i32,
+    // ground peer cell filter: (reach x, reach y, shift x, shift y); a peer passing the exact box test lies within
+    // +-reach px, and 2 * reach + 1 <= 1 << shift, so at most two cells per axis cover it
+    blk_cell: vec4<i32>, sep_cell: vec4<i32>,
 }
 
 @group(0) @binding(0) var<uniform> T: Tabs;
@@ -104,8 +131,7 @@ struct Params {
 @group(0) @binding(3) var<storage, read_write> state: array<u32>;
 // per game: frame, episode, game state, unused
 @group(0) @binding(4) var<storage, read_write> hdr: array<i32>;
-// per game: frames, survivors 0, survivors 1, survivor hp sum (fp8) of episode 0; episodes done; frames simulated;
-// subgroup size
+// per game: OUT words (see above)
 @group(0) @binding(5) var<storage, read_write> outb: array<atomic<i32>>;
 
 var<workgroup> s_pos: array<u32, {{WG}}>;
@@ -123,13 +149,15 @@ var<private> u_hpsh: u32;   // hp:16 | sh:16 (fp8)
 var<private> u_fire: u32;   // nfire:i16 | lock:i16 (absolute frames)
 var<private> u_tim: u32;    // ptimer:i16 | mtimer:i16
 var<private> u_m: u32;      // move/face point mx:i16 | my:i16 (px), same packing as s_pos
-var<private> u_hdue: vec2<i32>; // pending hit due frames (-1 = free)
+var<private> u_due0: i32;   // pending hit due frames (-1 = free); two scalars so nothing indexes a private array
+var<private> u_due1: i32;
 var<private> u_hit: u32;    // per pending slot k, 16 bits at 16 k: tgt+1:6 | prev+1:6 @6 | stage:2 @12 | w:1 @14
 // ---- per-game constants / masks (subgroup-uniform)
 var<private> gb: u32;       // this game's base index in the shared arrays
 var<private> own1: u32;
 var<private> flym: u32;
 var<private> am: u32;
+var<private> ovf: u32;      // sticky: this lane's pixel position left the 16-bit range of the shared words
 
 // ---------------------------------------------------------------------------------------------------------------
 // packing
@@ -142,7 +170,14 @@ fn m_hd(m: u32) -> i32 { return i32((m >> 5u) & 255u); }
 fn m_hsrc(m: u32) -> i32 { return i32((m >> 13u) & 63u) - 1; }
 fn m_sp(m: u32) -> i32 { return i32(m >> 19u); }
 fn px(v: i32) -> i32 { return v >> 8u; }
-fn own_pos() -> u32 { return pk(px(u_x), px(u_y)); }
+// An extreme Theta could push a unit outside signed 16 bits, where `pk` would alias a different position. Saturate and
+// raise the sticky flag; the host fails the run on it rather than reporting a diverged result.
+fn own_pos() -> u32 {
+    let p = vec2<i32>(px(u_x), px(u_y));
+    let c = clamp(p, vec2<i32>(-32768), vec2<i32>(32767));
+    ovf |= u32(any(c != p));
+    return pk(c.x, c.y);
+}
 fn bit(m: u32, k: u32) -> bool { return ((m >> k) & 1u) != 0u; }
 fn lbit(k: i32) -> u32 { return select(0u, 1u << u32(k), k >= 0); }
 
@@ -223,29 +258,29 @@ fn xy_length(dx: i32, dy: i32) -> i32 {
     return bitcast<i32>(x);
 }
 
-fn atan_dir(x: i32) -> i32 {
-    let neg = x < 0;
-    let uv = bitcast<u32>(select(x, -x, neg));
-    var lo = 0u;
-    var hi = 64u;
-    while (lo < hi) {
-        let mid = (lo + hi) / 2u;
-        if (T.tan[mid >> 2u][mid & 3u] < uv) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
-        }
-    }
-    let r = i32(lo);
-    return select(r, (-r) & 255, neg);
+// `atan_dir(q)` is the number of TAN_TABLE entries below |q|, and |q| = floor(a / b). Since
+// floor(a / b) > t  <=>  a >= (t + 1) * b, six compares over the 63 finite entries need no division at all.
+// Products stay in u32: (10429 + 1) * b < 2^32 for b < 411000, and positions differ by < 2^17 px.
+fn tan_step(r: u32, step: u32, a: u32, b: u32) -> u32 {
+    let k = r + step - 1u;
+    return select(r, r + step, a >= T.tan[k >> 2u][k & 3u] * b);
 }
 
 fn dir_of(dx: i32, dy: i32) -> i32 {
     if (dx == 0) {
         return select(128, 0, dy <= 0);
     }
-    let q = bitcast<i32>(bitcast<u32>(dy) << 8u);
-    let r = atan_dir(q / dx);
+    let a = bitcast<u32>(abs(dy)) << 8u;
+    let b = bitcast<u32>(abs(dx));
+    var n = tan_step(0u, 32u, a, b);
+    n = tan_step(n, 16u, a, b);
+    n = tan_step(n, 8u, a, b);
+    n = tan_step(n, 4u, a, b);
+    n = tan_step(n, 2u, a, b);
+    n = tan_step(n, 1u, a, b);
+    // a negative quotient negates the index (n == 0 is its own negation, so a zero quotient needs no case)
+    let i = i32(n);
+    let r = select(i, (-i) & 255, (dx < 0) != (dy < 0));
     return select((192 + r) & 255, (64 + r) & 255, dx > 0);
 }
 
@@ -294,26 +329,57 @@ fn targetable(me_ty: i32) -> u32 {
 
 fn enemies() -> u32 { return am & select(own1, ~own1, owner() == 1u); }
 
-fn flight_frames(t: i32, wi: i32, need0: i32) -> i32 {
-    let need = need0 * 256;
-    let acc = wf(t, wi, W_ACC);
-    let speed = wf(t, wi, W_SPEED);
-    var cov = 0;
-    var s = 0;
-    var k = 0;
-    while (cov < need && k < 64) {
-        k += 1;
-        s += acc;
-        if (s > speed) { s = speed; }
-        cov += s;
-    }
-    return k;
+// the host checks that every need a weapon can produce is below FL_N; need <= 0 takes 0 frames (entry 0)
+fn flight_frames(t: i32, wi: i32, need: i32) -> i32 {
+    let i = (u32(t) * 2u + u32(wi)) * FL_N + u32(max(need, 0));
+    let w = T.flight[i >> 4u][(i >> 2u) & 3u];
+    return i32((w >> ((i & 3u) * 8u)) & 255u);
 }
 
+fn stage_damage(t: i32, wi: i32, stage: u32) -> i32 {
+    let i = (u32(t) * 2u + u32(wi)) * 3u + stage;
+    return T.sdmg[i >> 2u][i & 3u];
+}
+
+// (s * s / acc / 2) >> 8 = floor(n / acc) with n = s * s >> 9 < 2^17. The f32 product is within one of it; the two
+// integer compares make it exact whatever the float rounding mode.
 fn halt_px(t: i32, s: i32) -> i32 {
-    let acc = rf(t, R_ACC);
-    if (rf(t, R_MTYPE) != 0 || s == 0 || acc == 0) { return 0; }
-    return (((s * s) / acc) / 2) >> 8u;
+    let rcp = bitcast<f32>(T.rows[u32(t) * 12u].x);
+    if (rcp == 0.0) { return 0; }
+    let d = u32(rf(t, R_ACC));
+    let n = u32(s * s) >> 9u;
+    var q = u32(f32(n) * rcp);
+    q -= u32(q * d > n);
+    q += u32((q + 1u) * d <= n);
+    return i32(q);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// ground peer cell filter
+
+struct Planes { x: vec3<u32>, y: vec3<u32> }
+
+// ballot the 3 low bits of every lane's cell column / row; p = this lane's packed position. Subgroup-uniform only.
+fn planes(p: u32, cell: vec4<i32>) -> Planes {
+    let cx = bitcast<u32>(wx(p) >> u32(cell.z));
+    let cy = bitcast<u32>(wy(p) >> u32(cell.w));
+    return Planes(
+        vec3<u32>(subgroupBallot((cx & 1u) != 0u).x, subgroupBallot((cx & 2u) != 0u).x, subgroupBallot((cx & 4u) != 0u).x),
+        vec3<u32>(subgroupBallot((cy & 1u) != 0u).x, subgroupBallot((cy & 2u) != 0u).x, subgroupBallot((cy & 4u) != 0u).x));
+}
+
+// lanes whose cell index is congruent to c mod 8 (aliases only add candidates)
+fn in_cell(pl: vec3<u32>, c: i32) -> u32 {
+    let v = pl ^ (((vec3<u32>(bitcast<u32>(c)) >> vec3<u32>(0u, 1u, 2u)) & vec3<u32>(1u)) - vec3<u32>(1u));
+    return v.x & v.y & v.z;
+}
+
+fn near_mask(pl: Planes, x: i32, y: i32, cell: vec4<i32>) -> u32 {
+    if (!CELLS) { return 0xFFFFFFFFu; }
+    let sx = u32(cell.z);
+    let sy = u32(cell.w);
+    return (in_cell(pl.x, (x - cell.x) >> sx) | in_cell(pl.x, (x + cell.x) >> sx))
+         & (in_cell(pl.y, (y - cell.y) >> sy) | in_cell(pl.y, (y + cell.y) >> sy));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -473,14 +539,15 @@ fn air_repulse(j: u32, sx: i32, sy: i32, f: i32, seed: u32) {
     u_y += ry;
 }
 
-// Returns the lane's packed hit events.
-fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
+// Returns the lane's packed hit events. blk: cell planes of the start-of-frame positions (used only by the block scan).
+fn lane_act(j: u32, f: i32, seed: u32, blk: Planes) -> u32 {
     var evw = 0u;
     set_hsrc(NONE);
     let me_ty = ty();
     // ---- pending hits (bullets outlive their owner; bounces need a living owner)
     for (var k = 0u; k < 2u; k++) {
-        if (u_hdue[k] == f) {
+        if (select(u_due0, u_due1, k == 1u) == f) {
+            var due = -1;
             let hs = u_hit >> (16u * k);
             let tg = i32(hs & 63u) - 1;
             let prev = i32((hs >> 6u) & 63u) - 1;
@@ -492,7 +559,6 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
                 // a missed event deals nothing and sets no hsrc in lane_damage, so it is simply not emitted
                 evw |= (u32(tg + 1) | (u32(wi) << 6u) | (u32(stage) << 7u) | (u32(me_ty) << 9u)) << (16u * k);
             }
-            u_hdue[k] = -1;
             if (kind == WK_BOUNCE && stage < 2 && alive() && !miss) {
                 let tw = s_pos[gb + u32(tg)];
                 let tpx = wx(tw);
@@ -533,12 +599,15 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
                 }
                 if (nb >= 0) {
                     let speed = wf(me_ty, wi, W_SPEED);
-                    let fl = select(0, (bdist * 256 + speed - 1) / speed, speed > 0);
-                    u_hdue[k] = f + select(fl, 1, fl < 1);
+                    // runtime checks are off, so the division must sit behind a real branch, not an eager `select`
+                    var fl = 0;
+                    if (speed > 0) { fl = (bdist * 256 + speed - 1) / speed; }
+                    due = f + max(fl, 1);
                     let slot = u32(nb + 1) | (u32(tg + 1) << 6u) | (u32(stage + 1) << 12u) | (u32(wi) << 14u);
                     u_hit = insertBits(u_hit, slot, 16u * k, 16u);
                 }
             }
+            if (k == 0u) { u_due0 = due; } else { u_due1 = due; }
         }
     }
     // ---- orders, part 1: decide who needs `nearest_enemy` (every lane must reach nearest_all, so no early return)
@@ -653,7 +722,7 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
         }
     }
     // One direction for fire, move and face: all three aim at the move point u_m from the unmoved position. Computed
-    // after the order branches reconverge, so the subgroup runs dir_of (a division + 6-step search) once per frame.
+    // after the order branches reconverge, so the subgroup runs dir_of once per frame.
     let want = dir_of(wx(u_m) - px(u_x), wy(u_m) - px(u_y));
     // ---- fire (attack_unit_fire_weapon)
     if (fire) {
@@ -682,12 +751,12 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
                 fl = wf(me_ty, wi, W_TINIT);
             }
             let due = f + wf(me_ty, wi, W_TDMG) + P.dmg_off + span + select(fl, 0, fl < 0);
-            var slot = 2u;
-            if (u_hdue[0] < 0) { slot = 0u; } else if (u_hdue[1] < 0) { slot = 1u; }
-            if (slot < 2u) {
-                u_hdue[slot] = select(due, f + 1, due <= f);
+            let first = u_due0 < 0;
+            if (first || u_due1 < 0) {
+                let dd = max(due, f + 1);
+                if (first) { u_due0 = dd; } else { u_due1 = dd; }
                 // target, prev NONE, stage 0, weapon
-                u_hit = insertBits(u_hit, u32(tg + 1) | (u32(wi) << 14u), 16u * slot, 16u);
+                u_hit = insertBits(u_hit, u32(tg + 1) | (u32(wi) << 14u), select(16u, 0u, first), 16u);
             }
             let cd = nfn - f;
             if (ptimer() > cd - 1) { set_ptimer(cd - 1); }
@@ -717,7 +786,7 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
         let md = tdims(me_ty);
         let wr = md.x + md.z + 1;
         let hr = md.y + md.w + 1;
-        var c = am & ~flym & ~(1u << j);
+        var c = am & ~flym & ~(1u << j) & near_mask(blk, mpx, mpy, P.blk_cell);
         while (c != 0u) {
             let m = countTrailingZeros(c);
             c &= c - 1u;
@@ -739,7 +808,7 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
 // ---------------------------------------------------------------------------------------------------------------
 // Phase S: separation (reads post-act positions s_apos). Runs only when >= 2 ground units are alive.
 
-fn lane_sep(j: u32) -> vec2<i32> {
+fn lane_sep(j: u32, pl: Planes) -> vec2<i32> {
     if (!alive() || bit(flym, j)) { return vec2<i32>(0, 0); }
     let k = P.sep_k;
     let mx = px(u_x);
@@ -748,7 +817,7 @@ fn lane_sep(j: u32) -> vec2<i32> {
     let wr = md.x + md.z + 1;
     let hr = md.y + md.w + 1;
     var acc = vec2<i32>(0, 0);
-    var c = am & ~flym & ~(1u << j);
+    var c = am & ~flym & ~(1u << j) & near_mask(pl, mx, my, P.sep_cell);
     while (c != 0u) {
         let m = countTrailingZeros(c);
         c &= c - 1u;
@@ -798,10 +867,8 @@ fn lane_damage(j: u32, evm: u32) {
                 let wi = i32((e >> 6u) & 1u);
                 let stage = (e >> 7u) & 3u;
                 let sty = i32((e >> 9u) & 7u);
-                let div = select(select(9, 3, stage == 1u), 1, stage == 0u);
                 let dtype = wf(sty, wi, W_DTYPE);
-                var damage = wf(sty, wi, W_DMG) / div;
-                if (damage < 128) { damage = 128; }
+                var damage = stage_damage(sty, wi, stage);
                 var sd = 0;
                 if (has_shield && sh >= 256) {
                     sd = select(damage, sh, damage > sh);
@@ -885,7 +952,8 @@ fn load_init(j: u32) {
     u_fire = pk(init[b + 14u], init[b + 15u]);
     u_tim = pk(init[b + 30u], init[b + 31u]);
     u_m = pk(init[b + 33u], init[b + 34u]);
-    u_hdue = vec2<i32>(init[b + 16u], init[b + 17u]);
+    u_due0 = init[b + 16u];
+    u_due1 = init[b + 17u];
     u_hit = hslot(init[b + 18u], init[b + 24u], init[b + 20u], init[b + 22u]) | (hslot(init[b + 19u], init[b + 25u], init[b + 21u], init[b + 23u]) << 16u);
     // 12/13 goal and 28 serial are read from `init` on demand; 27 dead_f, 29 ovf, 38 path: debug-only, not simulated
 }
@@ -899,7 +967,8 @@ fn load_state(i: u32, lanes: u32) {
     u_fire = state[5u * lanes + i];
     u_tim = state[6u * lanes + i];
     u_m = state[7u * lanes + i];
-    u_hdue = bitcast<vec2<i32>>(vec2<u32>(state[8u * lanes + i], state[9u * lanes + i]));
+    u_due0 = bitcast<i32>(state[8u * lanes + i]);
+    u_due1 = bitcast<i32>(state[9u * lanes + i]);
     u_hit = state[10u * lanes + i];
 }
 
@@ -912,9 +981,18 @@ fn store_state(i: u32, lanes: u32) {
     state[5u * lanes + i] = u_fire;
     state[6u * lanes + i] = u_tim;
     state[7u * lanes + i] = u_m;
-    state[8u * lanes + i] = bitcast<u32>(u_hdue.x);
-    state[9u * lanes + i] = bitcast<u32>(u_hdue.y);
+    state[8u * lanes + i] = bitcast<u32>(u_due0);
+    state[9u * lanes + i] = bitcast<u32>(u_due1);
     state[10u * lanes + i] = u_hit;
+}
+
+// final state of one unit slot; the game hash is the wrapping sum over lanes (the lane index is mixed in)
+fn unit_hash(j: u32) -> u32 {
+    var h = fmix(j * 0x9E3779B1u + (u_f & 1u));
+    h = fmix(h ^ bitcast<u32>(u_x));
+    h = fmix(h ^ bitcast<u32>(u_y));
+    h = fmix(h ^ (u_hpsh & 0xFFFFu));
+    return fmix(h ^ (u_hpsh >> 16u));
 }
 
 fn game_seed(game: u32, ep: i32) -> u32 {
@@ -930,6 +1008,13 @@ fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u3
     let in_batch = game < P.n_games;
     let lanes = P.n_games * N;
     let kmode = P.kmode != 0u;
+    // every shared-array index below assumes one 32-lane subgroup per game, and runtime bounds checks are off
+    if (sgs != 32u) {
+        if (j == 0u && in_batch) {
+            atomicStore(&outb[game * OUT + O_SGS], i32(sgs));
+        }
+        return;
+    }
     // static per-lane data from the template (same for every game and episode): team, flying, bounding box
     let ty0 = init[j * UNIT_WORDS + 2u];
     own1 = subgroupBallot(init[j * UNIT_WORDS + 1u] == 1).x;
@@ -973,10 +1058,18 @@ fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u3
             continue;
         }
         // A: reads s_pos, s_meta, s_dim; writes s_apos, s_ev
-        let evw = lane_act(j, gf, seed);
-        let sepn = P.sep_k != 0 && countOneBits(am & ~flym) >= 2u;
+        let crowded = countOneBits(am & ~flym) >= 2u; // two live ground units: otherwise both ground scans are empty
+        var blk = Planes();
+        if (CELLS && crowded && P.block != 0) {
+            blk = planes(own_pos(), P.blk_cell); // own registers still equal s_pos here
+        }
+        let evw = lane_act(j, gf, seed, blk);
+        let sepn = P.sep_k != 0 && crowded;
+        var sepp = Planes();
         if (sepn) {
-            s_apos[gb + j] = own_pos();
+            let ap = own_pos();
+            s_apos[gb + j] = ap;
+            if (CELLS) { sepp = planes(ap, P.sep_cell); }
         }
         if (evw != 0u) {
             s_ev[gb + j] = evw;
@@ -985,7 +1078,7 @@ fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u3
         subgroupBarrier();
         // S: reads s_apos, s_dim
         if (sepn) {
-            let d = lane_sep(j);
+            let d = lane_sep(j, sepp);
             u_x += d.x;
             u_y += d.y;
         }
@@ -1007,15 +1100,17 @@ fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u3
         let c0 = i32(countOneBits(am & ~own1));
         let c1 = i32(countOneBits(am & own1));
         if (c0 == 0 || c1 == 0 || gf >= P.max_frames) {
-            if (ep == 0) {
-                let o = game * 8u;
+            if (ep < 2) {
+                // one lane stores each word once, so re-running a dispatch rewrites the record instead of adding to it
+                let hp = subgroupAdd(select(0u, u_hpsh & 0xFFFFu, alive()));
+                let h = subgroupAdd(unit_hash(j));
                 if (j == 0u) {
+                    let o = game * OUT + u32(ep) * EP;
                     atomicStore(&outb[o], gf);
                     atomicStore(&outb[o + 1u], c0);
                     atomicStore(&outb[o + 2u], c1);
-                }
-                if (alive()) {
-                    atomicAdd(&outb[o + 3u], i32(u_hpsh & 0xFFFFu));
+                    atomicStore(&outb[o + 3u], i32(hp));
+                    atomicStore(&outb[o + 4u], bitcast<i32>(h));
                 }
             }
             ep += 1;
@@ -1026,15 +1121,42 @@ fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u3
         if (kmode && st == ST_RUN) {
             store_state(game * N + j, lanes);
         }
+        if (ovf != 0u) {
+            atomicStore(&outb[game * OUT + O_OVF], 1);
+        }
         if (j == 0u) {
             if (kmode) {
                 hdr[game * 4u] = gf;
                 hdr[game * 4u + 1u] = ep;
                 hdr[game * 4u + 2u] = i32(st);
+                atomicAdd(&outb[game * OUT + O_SIM], sim); // running counter across K-step dispatches
+            } else {
+                atomicStore(&outb[game * OUT + O_SIM], sim);
             }
-            atomicStore(&outb[game * 8u + 4u], ep);
-            atomicAdd(&outb[game * 8u + 5u], sim);
-            atomicStore(&outb[game * 8u + 6u], i32(sgs));
+            atomicStore(&outb[game * OUT + O_EPS], ep);
+            atomicStore(&outb[game * OUT + O_SGS], i32(sgs));
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Host verification of the division-free helpers: each element (kind, a, b, c) is replaced by (result, 0, 0, 0).
+
+@group(0) @binding(6) var<storage, read_write> chk: array<vec4<i32>>;
+
+@compute @workgroup_size(64)
+fn table_check(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let i = (wid.y * nw.x + wid.x) * 64u + li;
+    if (i >= arrayLength(&chk)) {
+        return;
+    }
+    let q = chk[i];
+    var r = 0;
+    switch q.x {
+        case 0: { r = dir_of(q.y, q.z); }
+        case 1: { r = flight_frames(q.y, q.z, q.w); }
+        case 2: { r = halt_px(q.y, q.z); }
+        default: { r = stage_damage(q.y, q.z, u32(q.w)); }
+    }
+    chk[i] = vec4<i32>(r, 0, 0, 0);
 }

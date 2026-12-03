@@ -77,7 +77,8 @@ pub struct Outcome {
     pub hp: i32,
 }
 
-pub fn run_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u32) -> Outcome {
+/// One whole episode: the final state and the number of frames stepped.
+pub(crate) fn play_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u32) -> (Game, i32) {
     let mut g = make_game(inits, types, seed);
     let mut f = 0;
     while f < micro::MAX_FRAMES {
@@ -87,6 +88,11 @@ pub fn run_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u
             break;
         }
     }
+    (g, f)
+}
+
+pub fn run_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u32) -> Outcome {
+    let (g, f) = play_lite(t, th, inits, types, seed);
     let mut hp_frac = Vec::new();
     let mut hp = 0;
     for u in g.u.iter().take(N) {
