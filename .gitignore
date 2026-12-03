@@ -1,0 +1,12 @@
+data/
+third_party/
+target/
+bench/build/
+spikes/rustgpu/target/
+spikes/rustgpu/.tools/
+spikes/rustgpu/out/
+crates/bw-lite/gpu/target/
+crates/bw-lite/gpu/out/
+crates/bw-shader/target/
+*.dSYM/
+

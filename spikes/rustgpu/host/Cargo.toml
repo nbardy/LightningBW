@@ -1,0 +1,9 @@
+[package]
+name = "host"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+sim = { path = "../sim" }
+wgpu = { version = "30.0.0", features = ["spirv"] }
+pollster = "0.4"
+bytemuck = "1"

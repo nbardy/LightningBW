@@ -1,0 +1,10 @@
+[package]
+name = "shader"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["lib", "dylib"]
+[dependencies]
+spirv-std = "0.11.0"
+sim = { path = "../sim" }
+[workspace]

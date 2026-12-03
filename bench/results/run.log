@@ -1,0 +1,185 @@
+### STATUS 18:15:26
+heavy  free
+light  free
+gpu    held 2h26m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 84% device, 36% renderer, 8.2 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --light --cpu-cores 1 --max-wait 120 -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode single --games 1 --frames 3000
+global_load_sec=0.5035 data=data/bw map=data/maps/(2)Destination.scx frames=3000 K=8 races=tt
+map_load_sec=0.0171
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+GAME single idx=0 seed=1 frames=3000 sec=0.2217 fps=13529.2 checksum=44fd24085a04113e units=13/13 bldgs=4/4 minerals=120/152 actions=56/881
+ACTIONS mine=26/645 train=18/131 build=12/105 morph=0/0 attack=0/0 (last game)
+RESULT mode=single threads=1 games=1 frames=3000 sec=0.2217 fps=13529.2
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+DETERMINISM fresh_load_vs_restore=MATCH 44fd24085a04113e 44fd24085a04113e
+### EXIT 0
+### STATUS 18:15:29
+heavy  free
+light  free
+gpu    held 2h26m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 76% device, 17% renderer, 7.4 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 single tt -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode single --games 3
+global_load_sec=0.3838 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+map_load_sec=0.0093
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+GAME single idx=0 seed=1 frames=14400 sec=2.3080 fps=6239.1 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+CKPT frame=3000 p0(race=1): units=13 bldgs=3 min=270 | p1: units=13 bldgs=4 min=136
+CKPT frame=10000 p0(race=1): units=29 bldgs=9 min=678 | p1: units=32 bldgs=10 min=556
+CKPT frame=14400 p0(race=1): units=35 bldgs=10 min=978 | p1: units=26 bldgs=10 min=962
+GAME single idx=1 seed=2 frames=14400 sec=2.3092 fps=6235.9 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=96 | p1: units=13 bldgs=4 min=136
+CKPT frame=10000 p0(race=1): units=30 bldgs=9 min=694 | p1: units=33 bldgs=9 min=854
+CKPT frame=14400 p0(race=1): units=29 bldgs=9 min=1118 | p1: units=35 bldgs=10 min=1134
+GAME single idx=2 seed=3 frames=14400 sec=2.4028 fps=5993.1 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+ACTIONS mine=56/1092 train=234/564 build=30/383 morph=0/0 attack=120/1970 (last game)
+RESULT mode=single threads=1 games=3 frames=43200 sec=7.0200 fps=6153.9
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+DETERMINISM fresh_load_vs_restore=MATCH ca54b08f18a2ee36 ca54b08f18a2ee36
+### EXIT 0
+### STATUS 18:15:44
+heavy  free
+light  free
+gpu    held 2h26m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 72% device, 33% renderer, 7.9 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 snap -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode snap
+global_load_sec=0.5274 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+SNAP post_load copy_state_ms=0.0844 restore_in_place_ms=0.0634
+SNAP mid_game_frame2400 copy_state_ms=0.1550
+RESULT mode=snap map_reload_ms=23.058 restore_post_load_ms=0.0634 speedup_vs_reload=363.5x
+### EXIT 0
+### STATUS 18:15:47
+heavy  free
+light  free
+gpu    held 2h26m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 79% device, 43% renderer, 8.3 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 mem -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode mem
+global_load_sec=0.5599 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+MEM sizeof(state)=47720 sizeof(game_state)=9384 sizeof(unit_t)=976 sizeof(sprite_t)=104 sizeof(image_t)=144 sizeof(order_t)=56 sizeof(bullet_t)=232
+MEM heap_after_load_incl_snapshot=4680688
+MEM one_extra_state_copy_post_load_bytes=685632
+MEM state_in_use_end_of_game_total=4024096 (live game + snapshot + game_state)
+RESULT mode=mem bytes_per_state_post_load=685632 bytes_per_state_end_of_game=679792 game_state_plus_load_bytes=3995056
+### EXIT 0
+### STATUS 18:15:52
+heavy  free
+light  free
+gpu    held 2h26m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 34% device, 16% renderer, 7.8 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 single tz -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tz --mode single --games 2
+global_load_sec=0.4182 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tz
+map_load_sec=0.0140
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=128 | p1: units=14 bldgs=2 min=228
+CKPT frame=10000 p0(race=1): units=66 bldgs=13 min=258 | p1: units=6 bldgs=2 min=306
+GAME single idx=0 seed=1 frames=12992 sec=2.8287 fps=4592.9 checksum=b690c5d593938c57 units=98/0 bldgs=17/0 minerals=106/6 actions=1115/3006
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=128 | p1: units=14 bldgs=2 min=244
+CKPT frame=10000 p0(race=1): units=46 bldgs=11 min=1116 | p1: units=23 bldgs=5 min=136
+CKPT frame=14400 p0(race=1): units=94 bldgs=17 min=828 | p1: units=5 bldgs=1 min=22
+GAME single idx=1 seed=2 frames=14400 sec=4.3216 fps=3332.1 checksum=80fa0bf5ab2cdbc3 units=94/5 bldgs=17/1 minerals=828/22 actions=1125/3676
+ACTIONS mine=93/611 train=103/392 build=24/262 morph=73/1151 attack=832/1260 (last game)
+RESULT mode=single threads=1 games=2 frames=27392 sec=7.1503 fps=3830.9
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=128 | p1: units=14 bldgs=2 min=228
+CKPT frame=10000 p0(race=1): units=66 bldgs=13 min=258 | p1: units=6 bldgs=2 min=306
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=128 | p1: units=14 bldgs=2 min=228
+CKPT frame=10000 p0(race=1): units=66 bldgs=13 min=258 | p1: units=6 bldgs=2 min=306
+DETERMINISM fresh_load_vs_restore=MATCH b690c5d593938c57 b690c5d593938c57
+### EXIT 0
+### STATUS 18:16:08
+heavy  free
+light  free
+gpu    held 2h27m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 73% device, 49% renderer, 8.5 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 single zz -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races zz --mode single --games 2
+global_load_sec=0.4625 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=zz
+map_load_sec=0.0113
+CKPT frame=3000 p0(race=0): units=14 bldgs=2 min=196 | p1: units=14 bldgs=2 min=212
+CKPT frame=10000 p0(race=0): units=51 bldgs=5 min=970 | p1: units=60 bldgs=5 min=698
+CKPT frame=14400 p0(race=0): units=9 bldgs=1 min=1684 | p1: units=117 bldgs=5 min=1310
+GAME single idx=0 seed=1 frames=14400 sec=3.4392 fps=4187.1 checksum=50867831e4c24026 units=9/117 bldgs=1/5 minerals=1684/1310 actions=635/1413
+CKPT frame=3000 p0(race=0): units=14 bldgs=2 min=212 | p1: units=14 bldgs=2 min=196
+CKPT frame=10000 p0(race=0): units=55 bldgs=5 min=1100 | p1: units=52 bldgs=5 min=752
+CKPT frame=14400 p0(race=0): units=85 bldgs=5 min=2422 | p1: units=28 bldgs=5 min=1482
+GAME single idx=1 seed=2 frames=14400 sec=3.6462 fps=3949.3 checksum=4b727ed871e813c2 units=85/28 bldgs=5/5 minerals=2422/1482 actions=450/1222
+ACTIONS mine=79/79 train=0/0 build=9/9 morph=230/1002 attack=132/132 (last game)
+RESULT mode=single threads=1 games=2 frames=28800 sec=7.0853 fps=4064.7
+CKPT frame=3000 p0(race=0): units=14 bldgs=2 min=196 | p1: units=14 bldgs=2 min=212
+CKPT frame=10000 p0(race=0): units=51 bldgs=5 min=970 | p1: units=60 bldgs=5 min=698
+CKPT frame=14400 p0(race=0): units=9 bldgs=1 min=1684 | p1: units=117 bldgs=5 min=1310
+CKPT frame=3000 p0(race=0): units=14 bldgs=2 min=196 | p1: units=14 bldgs=2 min=212
+CKPT frame=10000 p0(race=0): units=51 bldgs=5 min=970 | p1: units=60 bldgs=5 min=698
+CKPT frame=14400 p0(race=0): units=9 bldgs=1 min=1684 | p1: units=117 bldgs=5 min=1310
+DETERMINISM fresh_load_vs_restore=MATCH 50867831e4c24026 50867831e4c24026
+### EXIT 0
+### STATUS 18:16:26
+heavy  free
+light  free
+gpu    held 2h27m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 66% device, 40% renderer, 7.2 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 60 scale T=1 -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 1 --games 3
+global_load_sec=0.6732 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+GAME scale idx=0 seed=1 frames=14400 sec=2.0837 fps=6910.8 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+GAME scale idx=1 seed=2 frames=14400 sec=2.8545 fps=5044.6 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+GAME scale idx=2 seed=3 frames=14400 sec=2.3434 fps=6145.0 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+RESULT mode=scale threads=1 games=3 frames=43200 wall_sec=7.2852 agg_fps=5929.8 fps_per_thread=5929.8 combined_checksum=691c3b1e942b0973
+### EXIT 0
+### STATUS 18:16:37
+heavy  free
+light  free
+gpu    held 2h27m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 77% device, 53% renderer, 8.1 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 2 --max-wait 240 --max-minutes 60 scale T=2 -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 2 --games 3
+global_load_sec=0.4401 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+GAME scale idx=0 seed=1 frames=14400 sec=2.1730 fps=6626.9 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+GAME scale idx=1 seed=2 frames=14400 sec=2.1703 fps=6635.0 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+GAME scale idx=2 seed=3 frames=14400 sec=2.3775 fps=6056.8 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+GAME scale idx=3 seed=4 frames=14400 sec=2.4675 fps=5835.8 checksum=7f271a85bb7187d7 units=27/31 bldgs=10/10 minerals=994/874 actions=371/3999
+GAME scale idx=4 seed=5 frames=14400 sec=2.8909 fps=4981.1 checksum=275735a9b4e860d9 units=26/35 bldgs=9/10 minerals=1062/834 actions=375/4109
+GAME scale idx=5 seed=6 frames=14400 sec=2.8638 fps=5028.3 checksum=1c89adc2167228bf units=28/37 bldgs=10/10 minerals=1178/962 actions=380/4109
+RESULT mode=scale threads=2 games=6 frames=86400 wall_sec=7.5342 agg_fps=11467.7 fps_per_thread=5733.8 combined_checksum=27fb2ba1258eabb6
+### EXIT 0
+### STATUS 18:16:48
+heavy  free
+light  free
+gpu    held 2h27m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 76% device, 44% renderer, 7.7 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 4 --max-wait 240 --max-minutes 60 scale T=4 -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 4 --games 3
+global_load_sec=0.4716 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+GAME scale idx=0 seed=1 frames=14400 sec=3.0107 fps=4782.9 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+GAME scale idx=1 seed=2 frames=14400 sec=2.9564 fps=4870.9 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+GAME scale idx=2 seed=3 frames=14400 sec=2.9883 fps=4818.8 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+GAME scale idx=3 seed=4 frames=14400 sec=2.9071 fps=4953.4 checksum=7f271a85bb7187d7 units=27/31 bldgs=10/10 minerals=994/874 actions=371/3999
+GAME scale idx=4 seed=5 frames=14400 sec=2.6446 fps=5445.2 checksum=275735a9b4e860d9 units=26/35 bldgs=9/10 minerals=1062/834 actions=375/4109
+GAME scale idx=5 seed=6 frames=14400 sec=2.6844 fps=5364.4 checksum=1c89adc2167228bf units=28/37 bldgs=10/10 minerals=1178/962 actions=380/4109
+GAME scale idx=6 seed=7 frames=14400 sec=2.6525 fps=5428.9 checksum=5a4aa2702fd39fdb units=30/34 bldgs=10/9 minerals=706/1268 actions=427/4062
+GAME scale idx=7 seed=8 frames=14400 sec=2.8388 fps=5072.5 checksum=044dbb2c480c9cba units=26/37 bldgs=9/10 minerals=1094/786 actions=420/3963
+GAME scale idx=8 seed=9 frames=14400 sec=2.3643 fps=6090.7 checksum=5dfb911ee4daa4b5 units=25/34 bldgs=10/10 minerals=858/1042 actions=372/4052
+GAME scale idx=9 seed=10 frames=14400 sec=2.4589 fps=5856.2 checksum=dd346fecdb0bb6b3 units=0/78 bldgs=1/15 minerals=1214/528 actions=850/4014
+GAME scale idx=10 seed=11 frames=14400 sec=2.3620 fps=6096.4 checksum=4cf2243d48c63b52 units=26/36 bldgs=10/10 minerals=970/1074 actions=385/4083
+GAME scale idx=11 seed=12 frames=14400 sec=2.2941 fps=6277.0 checksum=0daf454be5919368 units=25/36 bldgs=9/10 minerals=1136/986 actions=429/3984
+RESULT mode=scale threads=4 games=12 frames=172800 wall_sec=8.1062 agg_fps=21317.0 fps_per_thread=5329.3 combined_checksum=a2479fe7e3a6793c
+### EXIT 0
+### STATUS 18:16:58
+heavy  free
+light  free
+gpu    held 2h27m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 72% device, 32% renderer, 7.7 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 240 --max-minutes 60 scale T=8 -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 8 --games 3
+agent-build: waiting for cpu budget: 25% used + 80% requested exceeds 100% max.
+agent-build: it gives up after 240 minutes (--max-wait MIN). See the queue with `agent-build --status`.

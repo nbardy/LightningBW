@@ -1,0 +1,48 @@
+### STATUS 19:41:48
+heavy  free
+light  free
+gpu    held 3h52m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 97% device, 40% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 30 micro wraith_muta T=1 -- bench/build/openbw_bench_micro --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario wraith_muta --threads 1 --games 200
+global_load_sec=0.3136 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tz
+TRACE file=data/golden/micro_wraith_muta.bin frames_recorded=495 bytes=841076 sim_frames=494 survivors=marines:6 zerglings:0 final_state_hash=a581e3e56c9566b8
+SEEDS file=data/golden/micro_wraith_muta_seeds.txt
+RESULT mode=micro threads=1 games=200 frames=93611 wall_sec=3.9593 agg_fps=23643.1 fps_per_thread=23643.1 games_per_sec=50.5 avg_frames_per_game=468.1 combined_checksum=a060f0b30938023d game0_checksum=71b8e95cad0c3661
+### EXIT 0
+### STATUS 19:41:56
+heavy  free
+light  free
+gpu    held 3h52m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 93% device, 30% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu 75 --max-wait 240 --max-minutes 30 micro wraith_muta T=10 -- bench/build/openbw_bench_micro --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario wraith_muta --threads 10 --games 1000
+global_load_sec=0.3264 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tz
+TRACE file=data/golden/micro_wraith_muta.bin frames_recorded=495 bytes=841076 sim_frames=494 survivors=marines:6 zerglings:0 final_state_hash=a581e3e56c9566b8
+SEEDS file=data/golden/micro_wraith_muta_seeds.txt
+RESULT mode=micro threads=10 games=1000 frames=466548 wall_sec=3.4881 agg_fps=133756.0 fps_per_thread=13375.6 games_per_sec=286.7 avg_frames_per_game=466.5 combined_checksum=a3f2261c394f63ba game0_checksum=71b8e95cad0c3661
+### EXIT 0
+### STATUS 19:42:03
+heavy  free
+light  free
+gpu    held 3h52m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 93% device, 0% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 30 micro mvz T=1 -- bench/build/openbw_bench_micro --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario mvz --threads 1 --games 200
+global_load_sec=0.3164 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tz
+TRACE file=data/golden/micro_mvz.bin frames_recorded=140 bytes=289992 sim_frames=139 survivors=marines:9 zerglings:0 final_state_hash=a460440d2b233d84
+SEEDS file=data/golden/micro_mvz_seeds.txt
+RESULT mode=micro threads=1 games=200 frames=31189 wall_sec=1.6759 agg_fps=18610.4 fps_per_thread=18610.4 games_per_sec=119.3 avg_frames_per_game=155.9 combined_checksum=736a9af2f72754cb game0_checksum=b47a264cec7c3152
+### EXIT 0
+### STATUS 19:42:08
+heavy  free
+light  free
+gpu    held 3h53m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+gpu hardware: 90% device, 0% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu 75 --max-wait 240 --max-minutes 30 micro mvz T=10 -- bench/build/openbw_bench_micro --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario mvz --threads 10 --games 1000
+global_load_sec=0.3181 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tz
+TRACE file=data/golden/micro_mvz.bin frames_recorded=140 bytes=289992 sim_frames=139 survivors=marines:9 zerglings:0 final_state_hash=a460440d2b233d84
+SEEDS file=data/golden/micro_mvz_seeds.txt
+RESULT mode=micro threads=10 games=1000 frames=157015 wall_sec=1.5767 agg_fps=99584.1 fps_per_thread=9958.4 games_per_sec=634.2 avg_frames_per_game=157.0 combined_checksum=eee8b45782544fd8 game0_checksum=b47a264cec7c3152
+### EXIT 0

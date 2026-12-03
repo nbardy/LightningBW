@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/bw-rows", "crates/bw-lite", "crates/bw-data", "crates/bw-gpu", "crates/bwctl", "crates/bw-sim"]
+
+[workspace.package]
+edition = "2021"
+
+[workspace.dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+anyhow = "1"
+flate2 = "1"
+wgpu = "30"
+pollster = "0.4"
+clap = { version = "4", features = ["derive"] }
+
+[profile.release]
+debug = 1

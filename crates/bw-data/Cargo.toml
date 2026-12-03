@@ -1,0 +1,10 @@
+[package]
+name = "bw-data"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+bw-rows = { path = "../bw-rows" }
+anyhow.workspace = true
+flate2.workspace = true

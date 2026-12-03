@@ -1,0 +1,21 @@
+[package]
+name = "bwctl"
+version = "0.1.0"
+edition.workspace = true
+
+[features]
+dmglog = ["bw-sim/dmglog"]
+profile = ["bw-sim/profile"]
+skip = ["bw-sim/skip"]
+blob_tables = ["bw-sim/blob_tables"]
+gpu_path = ["bw-sim/gpu_path"]
+
+[dependencies]
+bw-data = { path = "../bw-data" }
+bw-gpu = { path = "../bw-gpu" }
+bw-sim = { path = "../bw-sim" }
+bw-lite = { path = "../bw-lite" }
+anyhow.workspace = true
+clap.workspace = true
+wgpu.workspace = true
+pollster.workspace = true

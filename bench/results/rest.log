@@ -1,0 +1,122 @@
+### STATUS 19:39:57
+heavy  free
+light  held 0m02s by pid 4987 (40% cpu, priority normal), idle now, limit 10m: env in /Users/nicholasbardy/git/bw_beast
+gpu    held 3h50m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+budget cpu 65%/100% | gpu 100%/100%
+gpu hardware: 89% device, 0% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu 75 --max-wait 240 --max-minutes 60 scale T=8 (cpu75) -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 8 --games 3
+agent-build: waiting for cpu budget: 65% used + 75% requested exceeds 100% max.
+agent-build: it gives up after 240 minutes (--max-wait MIN). See the queue with `agent-build --status`.
+agent-build: sim acquired after 0m06s.
+global_load_sec=0.2788 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+GAME scale idx=0 seed=1 frames=14400 sec=1.3117 fps=10978.2 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+GAME scale idx=1 seed=2 frames=14400 sec=1.3402 fps=10744.5 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+GAME scale idx=2 seed=3 frames=14400 sec=1.3493 fps=10672.2 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+GAME scale idx=3 seed=4 frames=14400 sec=1.3191 fps=10916.2 checksum=7f271a85bb7187d7 units=27/31 bldgs=10/10 minerals=994/874 actions=371/3999
+GAME scale idx=4 seed=5 frames=14400 sec=1.3655 fps=10545.3 checksum=275735a9b4e860d9 units=26/35 bldgs=9/10 minerals=1062/834 actions=375/4109
+GAME scale idx=5 seed=6 frames=14400 sec=1.3602 fps=10586.6 checksum=1c89adc2167228bf units=28/37 bldgs=10/10 minerals=1178/962 actions=380/4109
+GAME scale idx=6 seed=7 frames=14400 sec=1.2971 fps=11101.7 checksum=5a4aa2702fd39fdb units=30/34 bldgs=10/9 minerals=706/1268 actions=427/4062
+GAME scale idx=7 seed=8 frames=14400 sec=1.4203 fps=10138.7 checksum=044dbb2c480c9cba units=26/37 bldgs=9/10 minerals=1094/786 actions=420/3963
+GAME scale idx=8 seed=9 frames=14400 sec=1.2707 fps=11331.9 checksum=5dfb911ee4daa4b5 units=25/34 bldgs=10/10 minerals=858/1042 actions=372/4052
+GAME scale idx=9 seed=10 frames=14400 sec=1.4318 fps=10057.4 checksum=dd346fecdb0bb6b3 units=0/78 bldgs=1/15 minerals=1214/528 actions=850/4014
+GAME scale idx=10 seed=11 frames=14400 sec=1.1594 fps=12420.3 checksum=4cf2243d48c63b52 units=26/36 bldgs=10/10 minerals=970/1074 actions=385/4083
+GAME scale idx=11 seed=12 frames=14400 sec=1.2923 fps=11142.9 checksum=0daf454be5919368 units=25/36 bldgs=9/10 minerals=1136/986 actions=429/3984
+GAME scale idx=12 seed=13 frames=14400 sec=1.3988 fps=10294.4 checksum=4cbf6934edd91582 units=26/37 bldgs=10/10 minerals=970/1130 actions=383/4086
+GAME scale idx=13 seed=14 frames=14400 sec=1.2734 fps=11308.3 checksum=b02dc5636f222ad3 units=26/37 bldgs=10/10 minerals=842/906 actions=378/4153
+GAME scale idx=14 seed=15 frames=14400 sec=1.2664 fps=11370.9 checksum=f50a583afb9bd915 units=26/38 bldgs=9/10 minerals=1006/826 actions=432/4023
+GAME scale idx=15 seed=16 frames=14400 sec=1.3079 fps=11010.2 checksum=d3d180eb2e2e6ff1 units=25/36 bldgs=10/10 minerals=954/954 actions=393/4099
+GAME scale idx=16 seed=17 frames=14400 sec=1.4197 fps=10143.2 checksum=68872082ef953f89 units=26/37 bldgs=9/10 minerals=1030/1002 actions=427/3977
+GAME scale idx=17 seed=18 frames=14400 sec=1.2920 fps=11145.7 checksum=178b76f47b4da600 units=30/36 bldgs=10/10 minerals=922/1010 actions=369/4108
+GAME scale idx=18 seed=19 frames=14400 sec=1.3461 fps=10697.6 checksum=59ee923ba40bfe21 units=26/33 bldgs=10/10 minerals=1130/1034 actions=373/4074
+GAME scale idx=19 seed=20 frames=14400 sec=1.4575 fps=9880.2 checksum=ddcbcb762dfbbd91 units=25/34 bldgs=9/10 minerals=1142/842 actions=433/4008
+GAME scale idx=20 seed=21 frames=14400 sec=1.3061 fps=11025.0 checksum=5f2b2b21ab290cd5 units=28/33 bldgs=10/10 minerals=1138/1074 actions=378/4080
+GAME scale idx=21 seed=22 frames=14400 sec=1.4133 fps=10188.6 checksum=ab3312ae0c1d96b0 units=2/64 bldgs=2/12 minerals=1100/530 actions=512/4089
+GAME scale idx=22 seed=23 frames=14400 sec=1.4169 fps=10163.3 checksum=c7bb318e1a6a3fb6 units=28/38 bldgs=10/10 minerals=834/1178 actions=379/4073
+GAME scale idx=23 seed=24 frames=14400 sec=1.3639 fps=10558.1 checksum=70f97cffff66e768 units=27/35 bldgs=10/10 minerals=882/786 actions=373/4099
+RESULT mode=scale threads=8 games=24 frames=345600 wall_sec=4.0935 agg_fps=84426.2 fps_per_thread=10553.3 combined_checksum=214dc81aa5753dc4
+### EXIT 0
+### STATUS 19:40:09
+heavy  free
+light  free
+gpu    held 3h51m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+budget cpu 25%/100% | gpu 100%/100%
+gpu hardware: 95% device, 6% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu 75 --max-wait 240 --max-minutes 60 scale T=10 (cpu75) -- bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode scale --threads 10 --games 3
+agent-build: waiting for cpu budget: 65% used + 75% requested exceeds 100% max.
+agent-build: it gives up after 240 minutes (--max-wait MIN). See the queue with `agent-build --status`.
+agent-build: sim acquired after 1m24s.
+global_load_sec=0.3435 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+GAME scale idx=0 seed=1 frames=14400 sec=1.6233 fps=8871.0 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+GAME scale idx=1 seed=2 frames=14400 sec=1.6512 fps=8720.7 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+GAME scale idx=2 seed=3 frames=14400 sec=1.6024 fps=8986.3 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+GAME scale idx=3 seed=4 frames=14400 sec=1.6195 fps=8891.4 checksum=7f271a85bb7187d7 units=27/31 bldgs=10/10 minerals=994/874 actions=371/3999
+GAME scale idx=4 seed=5 frames=14400 sec=1.6236 fps=8869.4 checksum=275735a9b4e860d9 units=26/35 bldgs=9/10 minerals=1062/834 actions=375/4109
+GAME scale idx=5 seed=6 frames=14400 sec=1.6185 fps=8897.0 checksum=1c89adc2167228bf units=28/37 bldgs=10/10 minerals=1178/962 actions=380/4109
+GAME scale idx=6 seed=7 frames=14400 sec=1.5913 fps=9049.4 checksum=5a4aa2702fd39fdb units=30/34 bldgs=10/9 minerals=706/1268 actions=427/4062
+GAME scale idx=7 seed=8 frames=14400 sec=1.6984 fps=8478.6 checksum=044dbb2c480c9cba units=26/37 bldgs=9/10 minerals=1094/786 actions=420/3963
+GAME scale idx=8 seed=9 frames=14400 sec=1.6111 fps=8938.2 checksum=5dfb911ee4daa4b5 units=25/34 bldgs=10/10 minerals=858/1042 actions=372/4052
+GAME scale idx=9 seed=10 frames=14400 sec=1.6712 fps=8616.7 checksum=dd346fecdb0bb6b3 units=0/78 bldgs=1/15 minerals=1214/528 actions=850/4014
+GAME scale idx=10 seed=11 frames=14400 sec=1.6842 fps=8550.3 checksum=4cf2243d48c63b52 units=26/36 bldgs=10/10 minerals=970/1074 actions=385/4083
+GAME scale idx=11 seed=12 frames=14400 sec=1.7141 fps=8400.9 checksum=0daf454be5919368 units=25/36 bldgs=9/10 minerals=1136/986 actions=429/3984
+GAME scale idx=12 seed=13 frames=14400 sec=1.7259 fps=8343.3 checksum=4cbf6934edd91582 units=26/37 bldgs=10/10 minerals=970/1130 actions=383/4086
+GAME scale idx=13 seed=14 frames=14400 sec=1.7246 fps=8349.9 checksum=b02dc5636f222ad3 units=26/37 bldgs=10/10 minerals=842/906 actions=378/4153
+GAME scale idx=14 seed=15 frames=14400 sec=1.6865 fps=8538.6 checksum=f50a583afb9bd915 units=26/38 bldgs=9/10 minerals=1006/826 actions=432/4023
+GAME scale idx=15 seed=16 frames=14400 sec=1.7046 fps=8447.9 checksum=d3d180eb2e2e6ff1 units=25/36 bldgs=10/10 minerals=954/954 actions=393/4099
+GAME scale idx=16 seed=17 frames=14400 sec=1.7208 fps=8368.4 checksum=68872082ef953f89 units=26/37 bldgs=9/10 minerals=1030/1002 actions=427/3977
+GAME scale idx=17 seed=18 frames=14400 sec=1.7100 fps=8421.2 checksum=178b76f47b4da600 units=30/36 bldgs=10/10 minerals=922/1010 actions=369/4108
+GAME scale idx=18 seed=19 frames=14400 sec=1.7120 fps=8411.3 checksum=59ee923ba40bfe21 units=26/33 bldgs=10/10 minerals=1130/1034 actions=373/4074
+GAME scale idx=19 seed=20 frames=14400 sec=1.7440 fps=8256.7 checksum=ddcbcb762dfbbd91 units=25/34 bldgs=9/10 minerals=1142/842 actions=433/4008
+GAME scale idx=20 seed=21 frames=14400 sec=1.9151 fps=7519.0 checksum=5f2b2b21ab290cd5 units=28/33 bldgs=10/10 minerals=1138/1074 actions=378/4080
+GAME scale idx=21 seed=22 frames=14400 sec=1.8851 fps=7639.0 checksum=ab3312ae0c1d96b0 units=2/64 bldgs=2/12 minerals=1100/530 actions=512/4089
+GAME scale idx=22 seed=23 frames=14400 sec=1.8927 fps=7608.3 checksum=c7bb318e1a6a3fb6 units=28/38 bldgs=10/10 minerals=834/1178 actions=379/4073
+GAME scale idx=23 seed=24 frames=14400 sec=1.9005 fps=7576.8 checksum=70f97cffff66e768 units=27/35 bldgs=10/10 minerals=882/786 actions=373/4099
+GAME scale idx=24 seed=25 frames=14400 sec=1.8377 fps=7836.0 checksum=8253e66c7aa69c33 units=26/34 bldgs=10/10 minerals=914/1306 actions=382/4020
+GAME scale idx=25 seed=26 frames=14400 sec=1.8855 fps=7637.2 checksum=bbd17ac6be54af2c units=26/37 bldgs=10/10 minerals=1154/1154 actions=365/4106
+GAME scale idx=26 seed=27 frames=14400 sec=1.9047 fps=7560.2 checksum=af81436229ea653d units=0/66 bldgs=1/13 minerals=1556/744 actions=552/4042
+GAME scale idx=27 seed=28 frames=14400 sec=1.8465 fps=7798.6 checksum=132aed6c0b09bb22 units=35/27 bldgs=10/10 minerals=940/1002 actions=384/4150
+GAME scale idx=28 seed=29 frames=14400 sec=1.8279 fps=7877.7 checksum=0c49d2df1d75fabe units=31/30 bldgs=9/10 minerals=1230/826 actions=372/4128
+GAME scale idx=29 seed=30 frames=14400 sec=1.8728 fps=7689.1 checksum=726ebb94dd9a2afb units=27/37 bldgs=9/10 minerals=1068/770 actions=418/4002
+RESULT mode=scale threads=10 games=30 frames=432000 wall_sec=5.2894 agg_fps=81672.4 fps_per_thread=8167.2 combined_checksum=f5627b6d8cc2028b
+### EXIT 0
+### STATUS 19:41:41
+heavy  free
+light  free
+gpu    held 3h52m by pid 2460 (50% gpu, 5% cpu, priority normal), busy now, limit 960m: physical_flow_v3 12ep bs=8x4 Metal train + 2024-25 & 2025-26 holdout eval: run_v3_train_and_eval.sh in /Users/nicholasbardy/git/basketball_model
+sim    free
+budget cpu 25%/100% | gpu 100%/100%
+gpu hardware: 97% device, 0% renderer, 0.6 GiB in use
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 1 --max-wait 240 --max-minutes 30 profile -- bash -c "$@" & P=$!; sleep 3; sample $P 10 -file bench/results/sample.txt; wait $P _ bench/build/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --races tt --mode single --games 4
+Traceback (most recent call last):
+  File "/opt/homebrew/bin/sample", line 5, in <module>
+    from sample import main
+ModuleNotFoundError: No module named 'sample'
+global_load_sec=0.2863 data=data/bw map=data/maps/(2)Destination.scx frames=14400 K=8 races=tt
+map_load_sec=0.0081
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+GAME single idx=0 seed=1 frames=14400 sec=0.8868 fps=16238.0 checksum=ca54b08f18a2ee36 units=25/35 bldgs=10/10 minerals=946/938 actions=376/4107
+CKPT frame=3000 p0(race=1): units=13 bldgs=3 min=270 | p1: units=13 bldgs=4 min=136
+CKPT frame=10000 p0(race=1): units=29 bldgs=9 min=678 | p1: units=32 bldgs=10 min=556
+CKPT frame=14400 p0(race=1): units=35 bldgs=10 min=978 | p1: units=26 bldgs=10 min=962
+GAME single idx=1 seed=2 frames=14400 sec=0.8669 fps=16610.5 checksum=f865508107e74eb0 units=35/26 bldgs=10/10 minerals=978/962 actions=468/3988
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=96 | p1: units=13 bldgs=4 min=136
+CKPT frame=10000 p0(race=1): units=30 bldgs=9 min=694 | p1: units=33 bldgs=9 min=854
+CKPT frame=14400 p0(race=1): units=29 bldgs=9 min=1118 | p1: units=35 bldgs=10 min=1134
+GAME single idx=2 seed=3 frames=14400 sec=0.8558 fps=16825.5 checksum=94849eebf74bc29a units=29/35 bldgs=9/10 minerals=1118/1134 actions=440/4009
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=96 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=30 bldgs=10 min=538 | p1: units=31 bldgs=10 min=402
+CKPT frame=14400 p0(race=1): units=27 bldgs=10 min=994 | p1: units=31 bldgs=10 min=874
+GAME single idx=3 seed=4 frames=14400 sec=0.8449 fps=17042.8 checksum=7f271a85bb7187d7 units=27/31 bldgs=10/10 minerals=994/874 actions=371/3999
+ACTIONS mine=55/1091 train=240/644 build=27/245 morph=0/0 attack=49/2019 (last game)
+RESULT mode=single threads=1 games=4 frames=57600 sec=3.4545 fps=16673.9
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+CKPT frame=3000 p0(race=1): units=13 bldgs=4 min=120 | p1: units=13 bldgs=4 min=152
+CKPT frame=10000 p0(race=1): units=25 bldgs=10 min=538 | p1: units=38 bldgs=10 min=394
+CKPT frame=14400 p0(race=1): units=25 bldgs=10 min=946 | p1: units=35 bldgs=10 min=938
+DETERMINISM fresh_load_vs_restore=MATCH ca54b08f18a2ee36 ca54b08f18a2ee36
+### EXIT 0

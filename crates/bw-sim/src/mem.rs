@@ -1,0 +1,317 @@
+//! Word memory, typed fields, and the two storage back-ends.
+//!
+//! The whole mutable state of one game is `GAME_WORDS` u32 words. A table (units, sprites, ...) is
+//! `CAP` records of `STRIDE` words at word `BASE`; a field is a word offset inside the record.
+//! Everything above this file addresses state as `(Fld, slot[, index])`, so the same sim code runs on
+//!  * `CpuMem`  : word `w` is `buf[w]` (parity tests, lldb), and
+//!  * `Aosoa`   : word `w` of lane `l` of tile `t` is `buf[(t*GAME_WORDS + w)*32 + l]`
+//!    (docs/gpu_engine_design.md section 2: one 128 B line per simdgroup access).
+//! Nothing here indexes with a panicking check in release/GPU builds: reads and writes are
+//! `get_unchecked` behind `debug_assert!`.
+
+use crate::game::GameState;
+use crate::types::*;
+use core::marker::PhantomData;
+
+/// A value that lives in a u32 word (scalars) or in a packed lane of a word (arrays).
+pub trait Word: Copy {
+    /// Bits per element when packed in an array (32 for scalars of any type).
+    const BITS: u32;
+    fn from_w(w: u32) -> Self;
+    fn to_w(self) -> u32;
+}
+macro_rules! word_int {
+    ($t:ty, $bits:expr) => {
+        impl Word for $t {
+            const BITS: u32 = $bits;
+            #[inline(always)]
+            fn from_w(w: u32) -> Self {
+                w as $t
+            }
+            #[inline(always)]
+            fn to_w(self) -> u32 {
+                self as u32
+            }
+        }
+    };
+}
+word_int!(u8, 8);
+word_int!(i8, 8);
+word_int!(u16, 16);
+word_int!(i16, 16);
+word_int!(u32, 32);
+word_int!(i32, 32);
+impl Word for bool {
+    const BITS: u32 = 8;
+    #[inline(always)]
+    fn from_w(w: u32) -> Self {
+        w & 0xff != 0
+    }
+    #[inline(always)]
+    fn to_w(self) -> u32 {
+        self as u32
+    }
+}
+
+/// Words occupied by an array of `len` elements (`len == 0` marks a scalar: one word).
+pub const fn arr_words<T: Word>(len: u32) -> u32 {
+    if len == 0 {
+        1
+    } else {
+        (len * T::BITS + 31) / 32
+    }
+}
+
+/// A typed field of a table record. All members are compile-time constants.
+/// `len == 0`: scalar (whole word). `len > 0`: array of `len` elements packed `32/T::BITS` per word.
+#[derive(Clone, Copy)]
+pub struct Fld<T> {
+    pub base: u32,
+    pub stride: u32,
+    pub off: u32,
+    pub len: u32,
+    /// First word after this field inside the record (chains the next field of the `table!` macro).
+    pub end: u32,
+    _t: PhantomData<T>,
+}
+impl<T: Word> Fld<T> {
+    pub const fn new(base: u32, stride: u32, off: u32, len: u32) -> Self {
+        Fld { base, stride, off, len, end: off + arr_words::<T>(len), _t: PhantomData }
+    }
+    /// Chain anchor: `end == 0`.
+    pub const fn start(base: u32) -> Self {
+        Fld { base, stride: 0, off: 0, len: 0, end: 0, _t: PhantomData }
+    }
+    /// Reinterpret `len` elements of `U` starting at word `word` of this field (union members).
+    pub const fn alias<U: Word>(self, word: u32, len: u32) -> Fld<U> {
+        Fld::new(self.base, self.stride, self.off + word, len)
+    }
+}
+
+/// Which recursion breaker ran out of levels (`ErrorFlag::Depth` arg).
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum Rec {
+    IscriptExecute = 1,
+    DestroyUnit = 2,
+    SetUnitOrder2 = 3,
+    SetUnitOwner = 4,
+}
+/// Recursion levels a GPU lane can nest through the breakers below (rust-gpu forbids recursion, so each level is a
+/// separate monomorphized copy of the call tree). OpenBW nests deeper only if a game raises `ErrorFlag::Depth`.
+pub const REC_LEVELS: u32 = 4;
+
+/// Word-addressed storage of one game.
+///
+/// The `rec_*` methods are the call edges that close OpenBW's call-graph cycles (iscript -> image creation -> iscript,
+/// kill -> effects -> kill, order change -> next order -> order change, owner change -> ...): every call of these four
+/// functions from sim code goes through them. The provided bodies call straight through (the CPU recurses natively);
+/// `Aosoa` and the `DownN` wrappers call one level down instead, and `Down4` stops with `ErrorFlag::Depth`.
+pub trait Mem: Sized {
+    fn rd(&self, w: u32) -> u32;
+    fn wr(&mut self, w: u32, v: u32);
+
+    fn rec_iscript_execute(g: &mut GameState<'_, Self>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
+        crate::iscript::iscript_execute(g, image, state, noop, distance_moved, allow_main_image_destruction)
+    }
+    fn rec_destroy_unit(g: &mut GameState<'_, Self>, u: UnitId) {
+        crate::unit_lifecycle::destroy_unit(g, u)
+    }
+    fn rec_set_unit_order_2(g: &mut GameState<'_, Self>, u: UnitId, order_type: OrderTypeId, target: OrderTarget) {
+        crate::orders_combat::set_unit_order_2(g, u, order_type, target)
+    }
+    fn rec_set_unit_owner(g: &mut GameState<'_, Self>, u: UnitId, owner: i32, increment_score: bool) {
+        crate::unit_lifecycle::set_unit_owner(g, u, owner, increment_score)
+    }
+}
+
+/// Run `$body` on a view of `$g` one recursion level down: same words, memory `$W(&mut $g.mem)`. Scratch (and the
+/// skip cache) are handed to the view and taken back. A macro, not a closure: closures over the wrapper's borrow
+/// do not type-check for every lifetime.
+macro_rules! down_call {
+    ($g:ident, $W:ident, $g2:ident => $body:expr) => {{
+        let mut $g2 = GameState {
+            mem: $W(&mut $g.mem),
+            t: $g.t,
+            sc: $g.sc,
+            #[cfg(feature = "skip")]
+            skip: core::mem::replace(&mut $g.skip, crate::skip::SkipCache::new()),
+        };
+        let r = $body;
+        $g.sc = $g2.sc;
+        #[cfg(feature = "skip")]
+        {
+            $g.skip = $g2.skip;
+        }
+        r
+    }};
+}
+
+/// Overrides of the four `rec_*` methods that call one level down through wrapper `$W`.
+macro_rules! rec_down {
+    ($W:ident) => {
+        fn rec_iscript_execute(g: &mut GameState<'_, Self>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
+            down_call!(g, $W, g2 => crate::iscript::iscript_execute(&mut g2, image, state, noop, distance_moved, allow_main_image_destruction))
+        }
+        fn rec_destroy_unit(g: &mut GameState<'_, Self>, u: UnitId) {
+            down_call!(g, $W, g2 => crate::unit_lifecycle::destroy_unit(&mut g2, u))
+        }
+        fn rec_set_unit_order_2(g: &mut GameState<'_, Self>, u: UnitId, order_type: OrderTypeId, target: OrderTarget) {
+            down_call!(g, $W, g2 => crate::orders_combat::set_unit_order_2(&mut g2, u, order_type, target))
+        }
+        fn rec_set_unit_owner(g: &mut GameState<'_, Self>, u: UnitId, owner: i32, increment_score: bool) {
+            down_call!(g, $W, g2 => crate::unit_lifecycle::set_unit_owner(&mut g2, u, owner, increment_score))
+        }
+    };
+}
+/// `Down1..Down4`: `&mut` views of an inner memory, one recursion level each (distinct types, so the monomorphized
+/// call tree is finite). `Down4` is the floor: its breakers raise `ErrorFlag::Depth` and return.
+macro_rules! down_level {
+    ($W:ident, $next:ident) => {
+        pub struct $W<'a, M: Mem>(pub &'a mut M);
+        impl<M: Mem> Mem for $W<'_, M> {
+            #[inline(always)]
+            fn rd(&self, w: u32) -> u32 {
+                self.0.rd(w)
+            }
+            #[inline(always)]
+            fn wr(&mut self, w: u32, v: u32) {
+                self.0.wr(w, v)
+            }
+            rec_down!($next);
+        }
+    };
+}
+/// The floor of the chain: its breakers raise `ErrorFlag::Depth` and return.
+macro_rules! down_floor {
+    ($W:ident) => {
+        pub struct $W<'a, M: Mem>(pub &'a mut M);
+        impl<M: Mem> Mem for $W<'_, M> {
+            #[inline(always)]
+            fn rd(&self, w: u32) -> u32 {
+                self.0.rd(w)
+            }
+            #[inline(always)]
+            fn wr(&mut self, w: u32, v: u32) {
+                self.0.wr(w, v)
+            }
+            fn rec_iscript_execute(g: &mut GameState<'_, Self>, _: ImageId, _: &mut IscriptState, _: bool, _: &mut Fp8, _: bool) -> bool {
+                g.fail(ErrorFlag::Depth, Rec::IscriptExecute as u32);
+                false
+            }
+            fn rec_destroy_unit(g: &mut GameState<'_, Self>, _: UnitId) {
+                g.fail(ErrorFlag::Depth, Rec::DestroyUnit as u32);
+            }
+            fn rec_set_unit_order_2(g: &mut GameState<'_, Self>, _: UnitId, _: OrderTypeId, _: OrderTarget) {
+                g.fail(ErrorFlag::Depth, Rec::SetUnitOrder2 as u32);
+            }
+            fn rec_set_unit_owner(g: &mut GameState<'_, Self>, _: UnitId, _: i32, _: bool) {
+                g.fail(ErrorFlag::Depth, Rec::SetUnitOwner as u32);
+            }
+        }
+    };
+}
+// Chain length is 4 levels by default; features `rec1`/`rec2`/`rec3` shorten it (compile-time scaling experiments:
+// rust-gpu unrolls every level into its own copy of the call tree).
+#[cfg(feature = "rec1")]
+down_floor!(Down1);
+#[cfg(all(feature = "rec2", not(feature = "rec1")))]
+down_level!(Down1, Down2);
+#[cfg(all(feature = "rec2", not(feature = "rec1")))]
+down_floor!(Down2);
+#[cfg(all(feature = "rec3", not(any(feature = "rec1", feature = "rec2"))))]
+down_level!(Down1, Down2);
+#[cfg(all(feature = "rec3", not(any(feature = "rec1", feature = "rec2"))))]
+down_level!(Down2, Down3);
+#[cfg(all(feature = "rec3", not(any(feature = "rec1", feature = "rec2"))))]
+down_floor!(Down3);
+#[cfg(not(any(feature = "rec1", feature = "rec2", feature = "rec3")))]
+down_level!(Down1, Down2);
+#[cfg(not(any(feature = "rec1", feature = "rec2", feature = "rec3")))]
+down_level!(Down2, Down3);
+#[cfg(not(any(feature = "rec1", feature = "rec2", feature = "rec3")))]
+down_level!(Down3, Down4);
+#[cfg(not(any(feature = "rec1", feature = "rec2", feature = "rec3")))]
+down_floor!(Down4);
+
+/// Plain CPU memory: one game, `buf[w]`.
+#[cfg(feature = "std")]
+pub struct CpuMem {
+    pub buf: std::boxed::Box<[u32]>,
+}
+#[cfg(feature = "std")]
+impl CpuMem {
+    pub fn new() -> Self {
+        CpuMem { buf: std::vec![0u32; crate::layout::GAME_WORDS as usize].into_boxed_slice() }
+    }
+}
+#[cfg(feature = "std")]
+impl Mem for CpuMem {
+    #[cfg(feature = "gpu_path")]
+    rec_down!(Down1);
+    #[inline(always)]
+    fn rd(&self, w: u32) -> u32 {
+        debug_assert!((w as usize) < self.buf.len());
+        unsafe { *self.buf.get_unchecked(w as usize) }
+    }
+    #[inline(always)]
+    fn wr(&mut self, w: u32, v: u32) {
+        debug_assert!((w as usize) < self.buf.len());
+        #[cfg(feature = "profile")]
+        crate::prof::on_write(w, unsafe { *self.buf.get_unchecked(w as usize) }, v);
+        unsafe { *self.buf.get_unchecked_mut(w as usize) = v }
+    }
+}
+
+/// One lane of an AoSoA-32 buffer. `base = tile * GAME_WORDS * 32 + lane`.
+pub struct Aosoa<'a> {
+    pub buf: &'a mut [u32],
+    pub base: usize,
+}
+impl<'a> Aosoa<'a> {
+    pub fn lane(buf: &'a mut [u32], game: usize) -> Self {
+        let (tile, lane) = (game / 32, game % 32);
+        Aosoa { buf, base: tile * crate::layout::GAME_WORDS as usize * 32 + lane }
+    }
+}
+impl Mem for Aosoa<'_> {
+    // rust-gpu: no recursion, so the breakers go one level down (see `Mem`)
+    rec_down!(Down1);
+    #[inline(always)]
+    fn rd(&self, w: u32) -> u32 {
+        let i = self.base + w as usize * 32;
+        debug_assert!(i < self.buf.len());
+        unsafe { *self.buf.get_unchecked(i) }
+    }
+    #[inline(always)]
+    fn wr(&mut self, w: u32, v: u32) {
+        let i = self.base + w as usize * 32;
+        debug_assert!(i < self.buf.len());
+        unsafe { *self.buf.get_unchecked_mut(i) = v }
+    }
+}
+
+/// Pack two i16 into one u32 (short paths store `xy` this way).
+#[inline(always)]
+pub const fn pack_xy(x: i32, y: i32) -> u32 {
+    (x as u16 as u32) | ((y as u16 as u32) << 16)
+}
+#[inline(always)]
+pub const fn unpack_xy(w: u32) -> (i32, i32) {
+    (w as u16 as i16 as i32, (w >> 16) as u16 as i16 as i32)
+}
+
+/// Sum of all field sizes (record stride in words); used by `table!`.
+pub const fn sum_words(w: &[u32]) -> u32 {
+    prefix_words(w, w.len())
+}
+/// Offset in words of field number `i` = sum of the sizes before it; used by `table!`.
+pub const fn prefix_words(w: &[u32], i: usize) -> u32 {
+    let mut s = 0;
+    let mut k = 0;
+    while k < i {
+        s += w[k];
+        k += 1;
+    }
+    s
+}

@@ -1,0 +1,36 @@
+[package]
+name = "bw-sim"
+version = "0.1.0"
+edition.workspace = true
+
+[features]
+default = ["std"]
+# CPU conveniences (CpuMem, Vec-backed). Off for the rust-gpu build.
+std = ["dep:bw-data", "dep:anyhow", "dep:bytemuck"]
+# Per-call-site RNG counters (docs/gpu_engine_design.md section 3).
+trace = []
+# 256x256 maps (MAP_TILES_MAX = 65536); default is 128x128 (RL melee).
+map256 = []
+# rust-gpu build: todo_port!() traps instead of panicking.
+gpu = ["blob_tables"]
+# Static tables in one packed u32 blob (GPU layout) instead of slices; lets the CPU run the exact GPU table decoding.
+blob_tables = []
+# GPU recursion unroll depth experiments (default 4 levels).
+rec1 = []
+rec2 = []
+rec3 = []
+# CPU build that runs the exact GPU code path: blob tables + depth-limited recursion breakers (Down1..Down4) on CpuMem.
+gpu_path = ["blob_tables"]
+# Per-call effect classification + timing of the frame driver (prof.rs, docs/exact_skip_design.md). CPU only.
+profile = ["std"]
+# Exact skips of provably idle per-unit work (docs/exact_skip_design.md).
+skip = []
+
+# Read-only damage-event log in bullet_deal_damage (BW-lite fidelity work). CPU only.
+dmglog = ["std"]
+
+[dependencies]
+bw-data = { path = "../bw-data", optional = true }
+bw-rows = { path = "../bw-rows" }
+anyhow = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }

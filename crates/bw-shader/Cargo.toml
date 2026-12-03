@@ -1,0 +1,14 @@
+[package]
+name = "bw-shader"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["lib", "dylib"]
+[dependencies]
+spirv-std = "0.11.0"
+bw-sim = { path = "../bw-sim", default-features = false, features = ["gpu"] }
+[features]
+rec1 = ["bw-sim/rec1"]
+rec2 = ["bw-sim/rec2"]
+rec3 = ["bw-sim/rec3"]
+[workspace]
