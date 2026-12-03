@@ -16,6 +16,7 @@ mod lite_gpu;
 mod lite_tables;
 mod lite_wgsl;
 mod micro;
+mod parity_protoss;
 mod replay;
 
 #[derive(Parser)]
@@ -72,6 +73,17 @@ enum Cmd {
         /// no per-frame hashing: just time the replay
         #[arg(long)]
         time_only: bool,
+    },
+    /// Run active scripted PvP, PvT and PvZ and compare each frame with C++ OpenBW.
+    ParityProtoss {
+        #[arg(long, default_value_t = 6)]
+        seeds: u32,
+        #[arg(long, default_value_t = 21600)]
+        frames: u32,
+        #[arg(long, default_value = replay::MAP)]
+        map: PathBuf,
+        #[arg(long, default_value = "bench/build/openbw_bench")]
+        bench: PathBuf,
     },
     /// Exact-engine throughput timed like bench.cpp `--mode scale` / `--mode micro` (A/B against openbw_bench).
     BenchExact {
@@ -341,6 +353,12 @@ fn main() -> Result<()> {
         Cmd::Micro { scenario, seed, trace, check_seeds, map } => micro_cmd(&cli.data_dir, &map, &scenario, seed, trace, check_seeds),
         Cmd::ReplayCmds { prefix, races, seed, map, bench, time_only } => {
             if !replay::replay_cmd(&cli.data_dir, &map, &prefix, &races, seed, &bench, time_only)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Cmd::ParityProtoss { seeds, frames, map, bench } => {
+            if !parity_protoss::run(&cli.data_dir, &map, &bench, seeds, frames)? {
                 std::process::exit(1);
             }
             Ok(())

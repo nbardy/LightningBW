@@ -679,7 +679,7 @@ static int mode_scale(const Cfg& cfg, const global_state* g) {
 struct Cmd { int frame, owner; char op; std::vector<int> a; };
 struct Recording { std::vector<Cmd> cmds; int end = -1; std::vector<uint32_t> last; };
 
-static Recording read_recording(const std::string& prefix) {
+static Recording read_recording(const std::string& prefix, bool read_golden = true) {
 	Recording r;
 	std::ifstream f(prefix + ".cmds");
 	if (!f) error("cannot open %s.cmds", prefix);
@@ -697,6 +697,7 @@ static Recording read_recording(const std::string& prefix) {
 		r.cmds.push_back(std::move(c));
 	}
 	if (r.end < 0) error("%s.cmds: no END line", prefix);
+	if (!read_golden) return r;
 	auto d = read_file(prefix + ".bin");
 	if (d.size() != 8 + (size_t)(r.end + 1) * 48 || memcmp(d.data(), "BWT1", 4)) error("%s.bin: not the trace of this recording", prefix);
 	r.last.resize(12);
@@ -716,6 +717,39 @@ static void apply_cmd(Bot& b, const Cmd& c) {
 	case 'O': b.action_order(c.owner, b.get_order_type((Orders)a[0]), xy(a[1], a[2]), unit(a[3]), type(a[4]), a[5] != 0); break;
 	case 'M': b.action_morph(c.owner, type(a[0])); break;
 	}
+}
+
+// Generate an independent frame-by-frame oracle for commands recorded by another policy.
+static int mode_trace_cmds(const Cfg& cfg, const global_state* g) {
+	if (cfg.out.empty()) error("--out PREFIX required");
+	const auto r = read_recording(cfg.out, false);
+	Slot s(g, cfg); s.load(); s.reset(cfg.seed);
+	Bot& b = *s.bot;
+	state& st = *s.st;
+	Golden gold;
+	std::unique_ptr<FILE, decltype(&fclose)> dump(nullptr, fclose);
+	if (cfg.dump_a >= 0) {
+		dump.reset(fopen((cfg.out + ".txt").c_str(), "w"));
+		if (!dump) error("cannot write %s.txt", cfg.out);
+	}
+	std::ofstream out(cfg.out + ".bin", std::ios::binary);
+	if (!out) error("cannot write %s.bin", cfg.out);
+	const uint32_t count = r.end + 1;
+	out.write("BWT1", 4);
+	out.write(reinterpret_cast<const char*>(&count), sizeof(count));
+	size_t ci = 0;
+	for (int f = 0; f <= r.end; ++f) {
+		uint32_t w[12];
+		gold.dump = f >= cfg.dump_a && f <= cfg.dump_b ? dump.get() : nullptr;
+		gold.record(st, w);
+		out.write(reinterpret_cast<const char*>(w), sizeof(w));
+		if (f == r.end) break;
+		for (; ci < r.cmds.size() && r.cmds[ci].frame == f; ++ci) apply_cmd(b, r.cmds[ci]);
+		b.next_frame();
+	}
+	out.close();
+	if (!out || ci != r.cmds.size()) error("failed to trace all commands for %s", cfg.out);
+	return 0;
 }
 
 static int mode_replay_cmds(const Cfg& cfg, const global_state* g) {
@@ -886,7 +920,7 @@ int main(int argc, char** argv) {
 		else if (a == "--out") cfg.out = val(); else if (a == "--trace") cfg.trace = val(); else if (a == "--scenario") cfg.scenario = val();
 		else if (a == "--dump") { std::string v = val(); cfg.dump_a = atoi(v.c_str()); size_t c = v.find(':'); cfg.dump_b = c == std::string::npos ? cfg.dump_a : atoi(v.c_str() + c + 1); }
 		else if (a == "--seed") cfg.seed = (uint32_t)atoll(val().c_str()); else if (a == "--reps") cfg.reps = atoi(val().c_str());
-		else { fprintf(stderr, "usage: openbw_bench --data DIR --map FILE.scx [--mode single|scale|replay-cmds|snap|mem] [--parity DIR] [--threads T] [--games N] [--frames F] [--k K] [--races tz] [--seed S] [--reps R]\n"); return 1; }
+		else { fprintf(stderr, "usage: openbw_bench --data DIR --map FILE.scx [--mode single|scale|replay-cmds|trace-cmds|snap|mem] [--parity DIR] [--threads T] [--games N] [--frames F] [--k K] [--races tz] [--seed S] [--reps R]\n"); return 1; }
 	}
 	if (cfg.trace.empty()) cfg.trace = "data/golden/micro_" + cfg.scenario + ".bin";
 	cfg.log_checkpoints = cfg.mode == "single";
@@ -898,6 +932,7 @@ int main(int argc, char** argv) {
 		if (cfg.mode == "single") return mode_single(cfg, g.get());
 		if (cfg.mode == "scale") return mode_scale(cfg, g.get());
 		if (cfg.mode == "replay-cmds") return mode_replay_cmds(cfg, g.get());
+		if (cfg.mode == "trace-cmds") return mode_trace_cmds(cfg, g.get());
 		if (cfg.mode == "record") return mode_record(cfg, g.get());
 		if (cfg.mode == "dump-trg") return mode_dump_trg(cfg, g.get());
 		if (cfg.mode == "snap") return mode_snap(cfg, g.get());

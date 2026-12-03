@@ -1,0 +1,16 @@
+[package]
+name = "bw-env"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+bw-core = { path = "../bw-core" }
+bw-sim = { path = "../bw-sim", features = ["env_stats"] }
+bincode = "1.3"
+crc32fast = "1"
+serde = { version = "1", features = ["derive"] }
+
+[features]
+skip = ["bw-sim/skip"]

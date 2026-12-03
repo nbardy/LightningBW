@@ -1,5 +1,5 @@
-data/
-third_party/
+/data
+/third_party
 target/
 bench/build/
 spikes/rustgpu/target/

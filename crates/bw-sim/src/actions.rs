@@ -149,7 +149,7 @@ fn cg_set_len<M: Mem>(g: &mut GameState<'_, M>, owner: i32, n: u32, len: u32) {
 }
 
 /// actions.h:42-60 `unit_can_be_multi_selected`
-fn unit_can_be_multi_selected<M: Mem>(g: &GameState<'_, M>, u: UnitId) -> bool {
+pub fn unit_can_be_multi_selected<M: Mem>(g: &GameState<'_, M>, u: UnitId) -> bool {
     let tid = utype(g, u);
     if ut_building(g, tid) {
         return false;

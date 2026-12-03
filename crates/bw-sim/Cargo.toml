@@ -28,6 +28,7 @@ skip = ["std"]
 
 # Read-only damage-event log in bullet_deal_damage (BW-lite fidelity work). CPU only.
 dmglog = ["std"]
+env_stats = ["std"]
 
 [dependencies]
 bw-data = { path = "../bw-data", optional = true }

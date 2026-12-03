@@ -8,7 +8,7 @@ edition.workspace = true
 default = ["skip"]
 dmglog = ["bw-sim/dmglog"]
 profile = ["bw-sim/profile"]
-skip = ["bw-sim/skip"]
+skip = ["bw-sim/skip", "bw-env/skip"]
 blob_tables = ["bw-sim/blob_tables"]
 gpu_path = ["bw-sim/gpu_path"]
 
@@ -24,3 +24,5 @@ wgpu.workspace = true
 pollster.workspace = true
 bw-core = { path = "../bw-core" }
 bytemuck.workspace = true
+bw-env = { path = "../bw-env" }
+tempfile = "3"

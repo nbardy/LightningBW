@@ -108,6 +108,12 @@ pub const REC_LEVELS: u32 = 4;
 /// functions from sim code goes through them. The provided bodies call straight through (the CPU recurses natively);
 /// `Aosoa` and the `DownN` wrappers call one level down instead, and `Down4` stops with `ErrorFlag::Depth`.
 pub trait Mem: Sized {
+    #[cfg(feature = "env_stats")]
+    fn record_completion(&mut self, _owner: u32, _ty: u16) {}
+
+    #[cfg(feature = "env_stats")]
+    fn record_combat(&mut self, _source: u32, _victim: u32, _damage: u32, _kill_value: Option<u32>) {}
+
     /// Changes whenever the words may have been replaced behind the engine's back (`CpuMem::words_mut`). Memories
     /// without wholesale replacement keep 0.
     #[inline(always)]
@@ -203,6 +209,14 @@ macro_rules! down_level {
     ($W:ident, $next:ident) => {
         pub struct $W<'a, M: Mem>(pub &'a mut M);
         impl<M: Mem> Mem for $W<'_, M> {
+            #[cfg(feature = "env_stats")]
+            fn record_completion(&mut self, owner: u32, ty: u16) {
+                self.0.record_completion(owner, ty);
+            }
+            #[cfg(feature = "env_stats")]
+            fn record_combat(&mut self, source: u32, victim: u32, damage: u32, kill_value: Option<u32>) {
+                self.0.record_combat(source, victim, damage, kill_value);
+            }
             #[inline(always)]
             fn generation(&self) -> u64 {
                 self.0.generation()
@@ -330,6 +344,18 @@ const _: () = assert!(CAP <= 1 << 30);
 pub struct CpuMem {
     buf: std::boxed::Box<[u32; CAP]>,
     generation: u64,
+    #[cfg(feature = "env_stats")]
+    pub env_stats: EnvStats,
+}
+
+#[cfg(feature = "env_stats")]
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct EnvStats {
+    pub completed_types: [[u32; 8]; 12],
+    pub damage_dealt_fp8: [u32; 12],
+    pub kill_value: [u32; 12],
+    pub kills: [u32; 12],
 }
 #[cfg(feature = "std")]
 fn next_generation() -> u64 {
@@ -341,7 +367,12 @@ fn next_generation() -> u64 {
 impl CpuMem {
     pub fn new() -> Self {
         let b = std::vec![0u32; CAP].into_boxed_slice();
-        CpuMem { buf: b.try_into().expect("CAP words"), generation: next_generation() }
+        CpuMem {
+            buf: b.try_into().expect("CAP words"),
+            generation: next_generation(),
+            #[cfg(feature = "env_stats")]
+            env_stats: EnvStats::default(),
+        }
     }
     /// The `GAME_WORDS` words of the game (snapshots).
     pub fn words(&self) -> &[u32] {
@@ -350,6 +381,8 @@ impl CpuMem {
     /// Mutable access to the game's words, for loading a snapshot.
     pub fn words_mut(&mut self) -> &mut [u32] {
         self.generation = next_generation();
+        #[cfg(feature = "env_stats")]
+        { self.env_stats = EnvStats::default(); }
         &mut self.buf[..WORDS]
     }
     /// Index of word `rec + off`.
@@ -367,6 +400,29 @@ impl CpuMem {
 }
 #[cfg(feature = "std")]
 impl Mem for CpuMem {
+    #[cfg(feature = "env_stats")]
+    fn record_completion(&mut self, owner: u32, ty: u16) {
+        if let Some(bits) = self.env_stats.completed_types.get_mut(owner as usize) {
+            if let Some(word) = bits.get_mut(ty as usize / 32) {
+                *word |= 1 << (ty % 32);
+            }
+        }
+    }
+
+    #[cfg(feature = "env_stats")]
+    fn record_combat(&mut self, source: u32, victim: u32, damage: u32, kill_value: Option<u32>) {
+        let source = source as usize;
+        if source >= 12 || victim >= 12 || source == victim as usize {
+            return;
+        }
+        let stats = &mut self.env_stats;
+        stats.damage_dealt_fp8[source] = stats.damage_dealt_fp8[source].saturating_add(damage);
+        if let Some(value) = kill_value {
+            stats.kill_value[source] = stats.kill_value[source].saturating_add(value);
+            stats.kills[source] = stats.kills[source].saturating_add(1);
+        }
+    }
+
     #[cfg(feature = "gpu_path")]
     rec_down!(Down1);
     #[inline(always)]

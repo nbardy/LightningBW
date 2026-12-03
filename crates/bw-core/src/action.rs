@@ -157,6 +157,7 @@ pub struct ActionSidecar {
     map_id: u32,
     pov: Pov,
     handles: Vec<u32>,
+    first_page_only: bool,
 }
 
 impl ActionSidecar {
@@ -190,6 +191,38 @@ impl ActionSidecar {
             map_id: slab.header.map_id,
             pov,
             handles,
+            first_page_only: false,
+        })
+    }
+
+    /// Bind the fixed-shape policy ABI's first page to the same fog-filtered ranks as the encoder.
+    pub fn from_compact_page(
+        page: &CompactObs,
+        slab: &WorldSlab,
+        pov: Pov,
+    ) -> Result<Self, ActionError> {
+        let handles: Vec<_> = visible_rows(slab, pov)
+            .take(TOKENS)
+            .map(|r| r.handle)
+            .collect();
+        if page.meta[..2] != [slab.header.epoch, slab.header.frame]
+            || page.scalars[2] != 0.0
+            || page.scalars[17] != pov as usize as f32
+            || page
+                .handle_sidecar
+                .iter()
+                .enumerate()
+                .any(|(i, &local)| local != if i < handles.len() { i as u32 + 1 } else { 0 })
+        {
+            return Err(ActionError::StaleSidecar);
+        }
+        Ok(Self {
+            epoch: slab.header.epoch,
+            frame: slab.header.frame,
+            map_id: slab.header.map_id,
+            pov,
+            handles,
+            first_page_only: true,
         })
     }
 
@@ -262,6 +295,20 @@ pub fn decode_action_cpu(
     slab: &WorldSlab,
     pov: Pov,
 ) -> Result<Vec<DecodedCmd>, ActionError> {
+    decode_commands_cpu(packet, sidecar, slab, pov)?
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect()
+}
+
+/// Validate the decision once and decode commands independently for environments that drop
+/// individual malformed commands.
+pub fn decode_commands_cpu(
+    packet: &ActionPacket,
+    sidecar: &ActionSidecar,
+    slab: &WorldSlab,
+    pov: Pov,
+) -> Result<[Result<Option<DecodedCmd>, ActionError>; 4], ActionError> {
     if slab.header.status & TERMINAL != 0 {
         return Err(ActionError::Terminal);
     }
@@ -273,52 +320,64 @@ pub fn decode_action_cpu(
             pov,
         )
         || !visible_rows(slab, pov)
+            .take(if sidecar.first_page_only {
+                TOKENS
+            } else {
+                usize::MAX
+            })
             .map(|r| r.handle)
             .eq(sidecar.handles.iter().copied())
     {
         return Err(ActionError::StaleSidecar);
     }
-    let mut decoded = Vec::new();
-    for c in &packet.commands {
-        let verb = *Verb::ALL.get(c.verb as usize).ok_or(ActionError::Verb)?;
-        if c.queued > 1 || c.reserved != 0 {
-            return Err(ActionError::Flags);
-        }
-        if verb == Verb::Empty {
-            if bytemuck::bytes_of(c).iter().any(|&b| b != 0) {
-                return Err(ActionError::Verb);
-            }
-            continue;
-        }
-        if matches!(verb, Verb::Build | Verb::Train) && u32::from(c.arg) >= N_UNIT_TYPES {
-            return Err(ActionError::Argument);
-        }
-        let target = decode_target(slab, sidecar, c, verb, pov)?;
-        let mut sources = Vec::new();
-        for (word, &bits) in c.source_mask.iter().enumerate() {
-            let mut mask = bits;
-            while mask != 0 {
-                let token = word * 32 + mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let row = sidecar
-                    .row(slab, c.page, token as u16)
-                    .ok_or(ActionError::Source)?;
-                if verb_mask(row, pov) & verb.mask() == 0 {
-                    return Err(ActionError::Source);
-                }
-                sources.push(row.handle);
-            }
-        }
-        if sources.is_empty() {
-            return Err(ActionError::Source);
-        }
-        decoded.push(DecodedCmd {
-            sources,
-            verb,
-            target,
-            arg: c.arg,
-            queued: c.queued != 0,
-        });
+    Ok(packet
+        .commands
+        .map(|c| decode_command(&c, sidecar, slab, pov)))
+}
+
+fn decode_command(
+    c: &ActionCommand,
+    sidecar: &ActionSidecar,
+    slab: &WorldSlab,
+    pov: Pov,
+) -> Result<Option<DecodedCmd>, ActionError> {
+    let verb = *Verb::ALL.get(c.verb as usize).ok_or(ActionError::Verb)?;
+    if c.queued > 1 || c.reserved != 0 {
+        return Err(ActionError::Flags);
     }
-    Ok(decoded)
+    if verb == Verb::Empty {
+        if bytemuck::bytes_of(c).iter().any(|&b| b != 0) {
+            return Err(ActionError::Verb);
+        }
+        return Ok(None);
+    }
+    if matches!(verb, Verb::Build | Verb::Train) && u32::from(c.arg) >= N_UNIT_TYPES {
+        return Err(ActionError::Argument);
+    }
+    let target = decode_target(slab, sidecar, c, verb, pov)?;
+    let mut sources = Vec::new();
+    for (word, &bits) in c.source_mask.iter().enumerate() {
+        let mut mask = bits;
+        while mask != 0 {
+            let token = word * 32 + mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let row = sidecar
+                .row(slab, c.page, token as u16)
+                .ok_or(ActionError::Source)?;
+            if verb_mask(row, pov) & verb.mask() == 0 {
+                return Err(ActionError::Source);
+            }
+            sources.push(row.handle);
+        }
+    }
+    if sources.is_empty() {
+        return Err(ActionError::Source);
+    }
+    Ok(Some(DecodedCmd {
+        sources,
+        verb,
+        target,
+        arg: c.arg,
+        queued: c.queued != 0,
+    }))
 }

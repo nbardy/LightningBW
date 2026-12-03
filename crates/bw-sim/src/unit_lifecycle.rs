@@ -834,11 +834,14 @@ pub fn destroy_unit_impl<M: Mem>(g: &mut GameState<'_, M>, u: UnitId) {
                 }
             }
             t::Protoss_Pylon => {
-                // `psionic_matrix_link.first` is the link's PREV pointer: replicated as is
-                if g.get_at(building_union::pylon_psionic_matrix_link, u, 0) != NIL {
-                    g.list_remove(list(game::psionic_matrix_units, 0), building_union::pylon_psionic_matrix_link, u);
-                    g.set_at(building_union::pylon_psionic_matrix_link, u, 0, NIL);
-                    g.set_at(building_union::pylon_psionic_matrix_link, u, 1, NIL);
+                let psionic = list(game::psionic_matrix_units, 0);
+                let link = building_union::pylon_psionic_matrix_link;
+                // OpenBW links its first Pylon to a sentinel. Our first Pylon has
+                // a NIL predecessor, so include the head when checking membership.
+                if g.link_prev(link, u) != NIL || g.list_front(psionic) == u {
+                    g.list_remove(psionic, link, u);
+                    g.set_at(link, u, 0, NIL);
+                    g.set_at(link, u, 1, NIL);
                 }
                 g.set0(game::update_psionic_matrix, true);
                 let ps = g.get(building_union::pylon_psi_field_sprite, u);
@@ -1424,6 +1427,10 @@ pub fn add_completed_unit<M: Mem>(g: &mut GameState<'_, M>, u: UnitId, count: i3
     }
     let owner = g.get(unit::owner, u) as u32;
     let row = urow(g.t, ut);
+    #[cfg(feature = "env_stats")]
+    if count > 0 && increment_score {
+        g.mem.record_completion(owner, ut);
+    }
     let cnt = (g.get_at(player::completed_unit_counts, owner, ut as u32) as i32).wrapping_add(count);
     g.set_at(player::completed_unit_counts, owner, ut as u32, cnt as u16);
     let race = crate::orders_combat::unit_race(g, ut);

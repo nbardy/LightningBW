@@ -306,6 +306,8 @@ pub fn unit_deal_damage<M: Mem>(g: &mut GameState<'_, M>, u: UnitId, damage: Fp8
     on_unit_damage(g, u, source_unit, reveal_source);
     // on_unit_damage cannot change u's hp, but re-read as C++ does (`u->hp`)
     let hp = g.get(thingy::hp, u);
+    #[cfg(feature = "env_stats")]
+    record_env_combat(g, u, source_owner, damage.clamp(0, hp.max(0)) as u32, damage >= hp);
     if damage < hp {
         g.set(thingy::hp, u, hp.wrapping_sub(damage));
         refresh_strength(g, u);
@@ -329,6 +331,24 @@ pub fn unit_deal_damage<M: Mem>(g: &mut GameState<'_, M>, u: UnitId, damage: Fp8
         g.set(thingy::hp, u, 0);
         cm::kill_unit(g, u);
     }
+}
+
+/// Attribute actual damage and lethal hits. Melee defeat neutralizes survivors and must
+/// never be counted as a kill. Deaths without an opposing player source also carry no credit.
+#[cfg(feature = "env_stats")]
+fn record_env_combat<M: Mem>(g: &mut GameState<'_, M>, victim: UnitId, source: i32, damage: u32, lethal: bool) {
+    let owner = u32::from(g.get(unit::owner, victim));
+    if !(0..8).contains(&source) || owner >= 8 || source as u32 == owner
+        || !g.get(player::initially_active, source as u32) || !g.get(player::initially_active, owner)
+        || cm::u_hallucination(g, victim)
+    {
+        return;
+    }
+    let value = lethal.then(|| {
+        let row = cm::unit_row(g, ty(g, victim));
+        (row.mineral_cost + row.gas_cost).max(0) as u32
+    });
+    g.mem.record_combat(source as u32, owner, damage, value);
 }
 
 /// bwgame.h:13651-13656 (6 lines). C++: `void create_shield_damage_effect(unit_t* target, direction_t heading)`
@@ -427,6 +447,8 @@ pub fn weapon_deal_damage<M: Mem>(g: &mut GameState<'_, M>, weapon: WeaponTypeId
     }
     unit_deal_damage(g, target, damage, source_unit, source_owner, weapon != weapon_types::Irradiate);
     if shield_damage != 0 {
+        #[cfg(feature = "env_stats")]
+        record_env_combat(g, target, source_owner, shield_damage as u32, false);
         let sp = g.get(unit::shield_points, target).wrapping_sub(shield_damage);
         g.set(unit::shield_points, target, sp);
         if wdt != wt::damage_type_none && sp != 0 {

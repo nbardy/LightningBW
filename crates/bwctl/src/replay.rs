@@ -4,9 +4,9 @@
 //! every frame. On the first mismatch it re-runs the C++ side with a text dump of frames f-1..f, dumps the same lines
 //! from bw-sim, and names the first differing unit/field.
 use anyhow::{anyhow, bail, Context, Result};
-use bw_sim::enums::{player_t, race_t, unit_types as ut};
+use bw_env::{batch::load_melee, scripted::Race};
+use bw_sim::enums::unit_types as ut;
 use bw_sim::game::{list, GameState, Scratch};
-use bw_sim::game_init::{self, Setup};
 use bw_sim::hash::{fnv, trace_record, unit_hash, FNV_INIT};
 use bw_sim::layout::*;
 use bw_sim::mem::CpuMem;
@@ -22,45 +22,15 @@ use std::time::Instant;
 pub const MAP: &str = "data/maps/(2)Destination.scx";
 
 /// bench.cpp `Slot::load` for the melee (non-micro) game. Returns the post-load memory snapshot and the two slots.
-pub fn load(a: &Assets, t: &Tables<'_>, races: &str) -> Result<(Vec<u32>, [i32; 2])> {
+pub fn load(_a: &Assets, t: &Tables<'_>, races: &str) -> Result<(Vec<u32>, [i32; 2])> {
     let mut g = GameState::new(CpuMem::new(), t);
-    game_init::init_empty(&mut g);
-    let mut s = Setup::melee();
-    s.victory_condition = 1; // melee: Melee.trg + starting units + resource_type
-    s.tournament_mode = 0;
-    s.starting_units = 2;
-    s.resource_type = 1;
-    s.starting_minerals = 50;
-    s.setup_f = true;
-    s.lcg_seed = 0;
-    let mut slot = [0i32; 2];
-    let mut n = 0usize;
-    let rb = races.as_bytes();
-    for i in 0..12usize {
-        let c = a.player_controller[i] as i8 as i32;
-        if c == player_t::controller_open || c == player_t::controller_computer {
-            if n < 2 {
-                s.controller_override[i] = player_t::controller_occupied;
-                let ch = if n < rb.len() { rb[n] } else { b't' };
-                s.race_override[i] = match ch {
-                    b'z' => race_t::zerg,
-                    b'p' => race_t::protoss,
-                    _ => race_t::terran,
-                };
-                slot[n] = i as i32;
-                n += 1;
-            } else {
-                s.controller_override[i] = player_t::controller_inactive;
-            }
-        }
-    }
-    if n < 2 {
-        bail!("map has fewer than 2 open/computer player slots");
-    }
-    game_init::load_map_data(&mut g, &s, true);
-    if g.failed() {
-        bail!("sim error during load: code {} arg {}", g.get(game::error, 0u32), g.get(game::error_arg, 0u32));
-    }
+    let mut races = races.bytes();
+    let sides = std::array::from_fn(|_| match races.next() {
+        Some(b'z') => Race::Zerg,
+        Some(b'p') => Race::Protoss,
+        _ => Race::Terran,
+    });
+    let slot = load_melee(&mut g, sides)?;
     Ok((g.mem.words().to_vec(), slot))
 }
 
@@ -146,7 +116,7 @@ pub fn read_golden(path: &Path) -> Result<Vec<[u32; 12]>> {
         .collect())
 }
 
-const WORD_NAMES: [&str; 12] = ["frame", "lcg", "total_random_counts", "players", "units", "bullets", "tiles", "n_visible", "n_hidden", "n_dead", "n_bullets", "n_thingies"];
+pub(crate) const WORD_NAMES: [&str; 12] = ["frame", "lcg", "total_random_counts", "players", "units", "bullets", "tiles", "n_visible", "n_hidden", "n_dead", "n_bullets", "n_thingies"];
 const UNIT_FIELDS: [&str; 23] = [
     "unit_type", "owner", "order_type", "order_state", "main_order_timer", "order_process_timer", "secondary_order_type",
     "secondary_order_state", "secondary_order_timer", "movement_state", "exact.x", "exact.y", "vel.x", "vel.y", "heading",
@@ -390,7 +360,7 @@ pub fn replay_cmd(data_dir: &Path, map: &Path, prefix: &Path, races: &str, seed:
             let (cpp_txt, rs_txt) = (prefix.with_extension("txt"), prefix.with_extension("rs.txt"));
             // C++ re-run (deterministic) with a text dump of frames idx-1..idx
             let out = std::process::Command::new(bench)
-                .args(["--data", &data_dir.to_string_lossy(), "--map", &map.to_string_lossy(), "--races", races, "--mode", "record", "--seed", &seed.to_string(),
+                .args(["--data", &data_dir.to_string_lossy(), "--map", &map.to_string_lossy(), "--races", races, "--mode", "trace-cmds", "--seed", &seed.to_string(),
                     "--out", &prefix.to_string_lossy(), "--dump", &format!("{a}:{idx}")])
                 .output()
                 .with_context(|| format!("run {}", bench.display()))?;
