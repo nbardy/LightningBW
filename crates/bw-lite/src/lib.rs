@@ -361,7 +361,7 @@ pub fn bullet_need(w: &Weap, shooter_half: i32, edge_dist: i32, margin: i32) -> 
 
 /// Distance travelled while halting from speed `sp` (unit_halt_distance), in px.
 #[inline]
-fn halt_px(r: &TypeRow, sp: i32) -> i32 {
+pub fn halt_px(r: &TypeRow, sp: i32) -> i32 {
     if r.mtype != 0 || sp == 0 || r.acc == 0 {
         return 0;
     }
