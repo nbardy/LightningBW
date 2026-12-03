@@ -13,6 +13,7 @@ pub const CHANNELS: usize = 24;
 pub const MINIMAP_SIDE: usize = 64;
 pub const CELLS: usize = MINIMAP_SIDE * MINIMAP_SIDE;
 pub const DENSE_OBS_BYTES: usize = 47_504;
+pub const COMPACT_OBS_BYTES: usize = 28_560;
 pub const MORE_PAGES: u32 = 1 << 31;
 pub const TERMINAL_OBS: u32 = 1 << 30;
 pub const ELAPSED_FRAME_MASK: u32 = TERMINAL_OBS - 1;
@@ -30,6 +31,23 @@ pub struct DenseObs {
     pub meta: [u32; 4],
 }
 
+/// The dynamic policy page. Read height and walkability from the matching static map.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct CompactObs {
+    pub entities: [[u16; CHANNELS]; TOKENS],
+    /// Visible, explored, and visible creep. Cell (x, y) is bit (y * 64 + x) % 32.
+    pub binary: [[u32; CELLS / 32]; 3],
+    /// Own density, enemy density, and visible resources.
+    pub density: [[[u8; MINIMAP_SIDE]; MINIMAP_SIDE]; 3],
+    pub scalars: [f32; 32],
+    pub verb_masks: [u32; TOKENS],
+    pub target_masks: [[u32; 8]; 8],
+    pub handle_sidecar: [u32; TOKENS],
+    /// Epoch, exact frame, elapsed BW frames and flags, reward bits.
+    pub meta: [u32; 4],
+}
+
 const _: () = {
     assert!(size_of::<DenseObs>() == DENSE_OBS_BYTES);
     assert!(offset_of!(DenseObs, spatial) == 12_288);
@@ -38,6 +56,14 @@ const _: () = {
     assert!(offset_of!(DenseObs, target_masks) == 46_208);
     assert!(offset_of!(DenseObs, handle_sidecar) == 46_464);
     assert!(offset_of!(DenseObs, meta) == 47_488);
+    assert!(size_of::<CompactObs>() == COMPACT_OBS_BYTES);
+    assert!(offset_of!(CompactObs, binary) == 12_288);
+    assert!(offset_of!(CompactObs, density) == 13_824);
+    assert!(offset_of!(CompactObs, scalars) == 26_112);
+    assert!(offset_of!(CompactObs, verb_masks) == 26_240);
+    assert!(offset_of!(CompactObs, target_masks) == 27_264);
+    assert!(offset_of!(CompactObs, handle_sidecar) == 27_520);
+    assert!(offset_of!(CompactObs, meta) == 28_544);
 };
 
 #[repr(C)]
@@ -269,12 +295,41 @@ pub fn encode_obs_cpu(
     page: u16,
     engine_id: u32,
 ) -> DenseObs {
+    let compact = encode_obs_compact_cpu(slab, map, pov, page, engine_id);
+    let mut spatial = [[[0; MINIMAP_SIDE]; MINIMAP_SIDE]; 8];
+    for (dst, bits) in [0, 1, 4].into_iter().zip(compact.binary) {
+        for (cell, byte) in spatial[dst].as_flattened_mut().iter_mut().enumerate() {
+            *byte = ((bits[cell / 32] >> (cell % 32)) & 1) as u8 * 255;
+        }
+    }
+    spatial[2].as_flattened_mut().copy_from_slice(&map.height);
+    spatial[3].as_flattened_mut().copy_from_slice(&map.walkable);
+    spatial[5..].copy_from_slice(&compact.density);
+    DenseObs {
+        entities: compact.entities,
+        spatial,
+        scalars: compact.scalars,
+        verb_masks: compact.verb_masks,
+        target_masks: compact.target_masks,
+        handle_sidecar: compact.handle_sidecar,
+        meta: compact.meta,
+    }
+}
+
+/// Encodes an existing page with bit-packed dynamic planes and no static terrain.
+pub fn encode_obs_compact_cpu(
+    slab: &WorldSlab,
+    map: &StaticMap,
+    pov: Pov,
+    page: u16,
+    engine_id: u32,
+) -> CompactObs {
     assert_eq!(
         slab.resources.len(),
         map.resources.len(),
         "resource geometry does not match slab"
     );
-    let mut out = DenseObs::zeroed();
+    let mut out = CompactObs::zeroed();
     let visible: Vec<_> = visible_rows(slab, pov).collect();
     let pages = page_count(visible.len());
     assert!((page as usize) < pages, "observation page out of range");
@@ -297,21 +352,18 @@ pub fn encode_obs_cpu(
             let vis = slab.bitplanes.get(Plane::Visible, pov, x, y);
             let exp = slab.bitplanes.get(Plane::Explored, pov, x, y);
             let creep = vis && slab.bitplanes.get(Plane::Creep, Pov::First, x, y);
-            out.spatial[0][cy][cx] |= u8::from(vis) * 255;
-            out.spatial[1][cy][cx] |= u8::from(exp) * 255;
-            out.spatial[4][cy][cx] |= u8::from(creep) * 255;
+            let cell = cy * MINIMAP_SIDE + cx;
+            let shift = cell % 32;
+            out.binary[0][cell / 32] |= u32::from(vis) << shift;
+            out.binary[1][cell / 32] |= u32::from(exp) << shift;
+            out.binary[2][cell / 32] |= u32::from(creep) << shift;
         }
-    }
-    for i in 0..MINIMAP_SIDE {
-        let row = i * MINIMAP_SIDE..(i + 1) * MINIMAP_SIDE;
-        out.spatial[2][i].copy_from_slice(&map.height[row.clone()]);
-        out.spatial[3][i].copy_from_slice(&map.walkable[row]);
     }
     for row in visible.iter().filter(|r| r.owner() < 2 && !loaded(r)) {
         if let Some((x, y)) = tile_index(slab, row.x >> 13, row.y >> 13) {
             let (cx, cy) = cell(x, y, side);
-            let channel = 5 + usize::from(row.owner() != pov as usize);
-            out.spatial[channel][cy][cx] = out.spatial[channel][cy][cx].saturating_add(1);
+            let channel = usize::from(row.owner() != pov as usize);
+            out.density[channel][cy][cx] = out.density[channel][cy][cx].saturating_add(1);
         }
     }
     for (r, geo) in slab.resources.iter().zip(&map.resources) {
@@ -319,7 +371,7 @@ pub fn encode_obs_cpu(
             if slab.bitplanes.get(Plane::Visible, pov, x, y) {
                 let (cx, cy) = cell(x, y, side);
                 let amount = (r.amount.max(0) as u32).div_ceil(16).min(255) as u8;
-                out.spatial[7][cy][cx] = out.spatial[7][cy][cx].saturating_add(amount);
+                out.density[2][cy][cx] = out.density[2][cy][cx].saturating_add(amount);
             }
         }
     }

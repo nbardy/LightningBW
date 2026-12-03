@@ -21,7 +21,7 @@ use std::path::Path;
 
 const ENGINE_EXACT: u32 = 1;
 const MID_GAME: i32 = 6_000;
-const FORECAST_BYTES: f64 = 91_536.0;
+const FORECAST_INPUT_BYTES: usize = 35_840;
 
 type Game<'a> = GameState<'a, CpuMem>;
 
@@ -721,10 +721,48 @@ struct View {
     engine_id: u32,
 }
 
-fn output_buffer(gpu: &Gpu, views: usize, readback: bool) -> wgpu::Buffer {
+#[derive(Clone, Copy)]
+enum Layout {
+    Dense,
+    Compact,
+}
+
+impl Layout {
+    fn entry(self) -> &'static str {
+        match self {
+            Self::Dense => "encode",
+            Self::Compact => "encode_compact",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Dense => "dense",
+            Self::Compact => "compact",
+        }
+    }
+
+    fn bytes(self) -> usize {
+        match self {
+            Self::Dense => DENSE_OBS_BYTES,
+            Self::Compact => COMPACT_OBS_BYTES,
+        }
+    }
+
+    fn logical_bytes(self) -> usize {
+        FORECAST_INPUT_BYTES
+            + self.bytes()
+            + match self {
+                Self::Dense => 2 * CELLS,
+                Self::Compact => 0,
+            }
+    }
+}
+
+fn output_buffer(gpu: &Gpu, views: usize, bytes: usize, readback: bool) -> wgpu::Buffer {
     gpu.dev.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("DenseObs"),
-        size: (views * DENSE_OBS_BYTES) as u64,
+        label: Some("observations"),
+        size: (views * bytes) as u64,
         usage: if readback {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC
         } else {
@@ -734,11 +772,12 @@ fn output_buffer(gpu: &Gpu, views: usize, readback: bool) -> wgpu::Buffer {
     })
 }
 
-fn check_gpu(
+fn check_gpu<T: Pod>(
     gpu: &Gpu,
     pipe: &wgpu::ComputePipeline,
     fixtures: &[Fixture],
     map: &StaticMap,
+    encode: fn(&WorldSlab, &StaticMap, Pov, u16, u32) -> T,
 ) -> Result<usize> {
     let mut slabs = Vec::new();
     let mut views = Vec::new();
@@ -748,13 +787,20 @@ fn check_gpu(
         ensure!(fixture.slab.entities.len() <= MAX_GPU_ROWS);
         fixture.slab.write_words(fixture.slab.bucket(), &mut slabs);
         for pov in Pov::ALL {
-            for (page, obs) in pages(&fixture.slab, map, pov).into_iter().enumerate() {
+            let visible = fixture
+                .slab
+                .entities
+                .iter()
+                .filter(|r| r.observer_keys[pov as usize] & OBSERVABLE != 0)
+                .count();
+            for page in 0..visible.div_ceil(TOKENS).max(1) {
                 views.push(View {
                     slab_base,
                     pov: pov as u32,
                     page: page as u32,
                     engine_id: ENGINE_EXACT,
                 });
+                let obs = encode(&fixture.slab, map, pov, page as u16, ENGINE_EXACT);
                 expected.push((fixture.name, pov, page, obs));
             }
         }
@@ -762,7 +808,7 @@ fn check_gpu(
     let b_world = gpu.upload(cast_slice(&slabs), wgpu::BufferUsages::STORAGE);
     let b_map = gpu.upload(cast_slice(&map.gpu_words()), wgpu::BufferUsages::STORAGE);
     let b_views = gpu.upload(cast_slice(&views), wgpu::BufferUsages::STORAGE);
-    let output = output_buffer(gpu, views.len(), true);
+    let output = output_buffer(gpu, views.len(), size_of::<T>(), true);
     let bind = gpu.bind(pipe, &[&b_world, &b_map, &b_views, &output]);
     // Force a two-dimensional grid and leave a partial last row to exercise linear dispatch IDs.
     let dispatch_x = 3;
@@ -773,9 +819,10 @@ fn check_gpu(
         1,
     );
     let got = gpu.read_i32(&output);
+    ensure!(got.len() * 4 == views.len() * size_of::<T>());
     for ((fixture, pov, page, want), actual) in expected
         .iter()
-        .zip(cast_slice::<_, u8>(&got).chunks_exact(DENSE_OBS_BYTES))
+        .zip(cast_slice::<_, u8>(&got).chunks_exact(size_of::<T>()))
     {
         if let Some(i) = bytes_of(want).iter().zip(actual).position(|(a, b)| a != b) {
             anyhow::bail!("{fixture} {pov:?} page {page}: CPU/GPU mismatch at byte {i}, CPU {:02x}, GPU {:02x}", bytes_of(want)[i], actual[i]);
@@ -849,6 +896,48 @@ fn reference(map: &StaticMap, width: u32, height: u32) -> (WorldSlab, StaticMap)
     (slab, map)
 }
 
+fn density_edge_fixture(map: &StaticMap) -> (Fixture, StaticMap) {
+    let (mut slab, mut map) = reference(map, 100, 71);
+    let mut row = slab.entities[0];
+    row.x = (32 * 32) << 8;
+    row.y = (31 * 32) << 8;
+    row.target_handle = entity_handle(1023, 1);
+    slab.entities.resize(MAX_GPU_ROWS, row);
+    for (i, row) in slab.entities.iter_mut().enumerate() {
+        row.handle = entity_handle((i % 1024) as u32, (i / 1024) as u32);
+        row.observer_keys[0] |= OBSERVABLE;
+    }
+    let origin = StaticResource {
+        x: 32 * 32,
+        y: 31 * 32,
+        ..map.resources[0]
+    };
+    map.resources.resize(259, origin);
+    slab.resources.resize(
+        259,
+        ResourceRow {
+            amount: 32_768,
+            ..ResourceRow::zeroed()
+        },
+    );
+    slab.bitplanes.set(Plane::Visible, Pov::First, 32, 31);
+    // The 40th cell spans native x=63..=64. Adjacent creep and vision must not combine.
+    slab.bitplanes.set(Plane::Creep, Pov::First, 63, 31);
+    slab.bitplanes.set(Plane::Visible, Pov::Second, 64, 31);
+    slab.bitplanes.set(Plane::Explored, Pov::Second, 63, 31);
+    slab.bitplanes.set(Plane::Visible, Pov::Second, 100, 31);
+    slab.bitplanes.set(Plane::Visible, Pov::Second, 64, 71);
+    slab.bitplanes.set(Plane::Creep, Pov::First, 32, 31);
+    slab.finish();
+    (
+        Fixture {
+            name: "100x71, saturated density, 2048 rows",
+            slab,
+        },
+        map,
+    )
+}
+
 fn measure(
     gpu: &Gpu,
     pipe: &wgpu::ComputePipeline,
@@ -856,13 +945,15 @@ fn measure(
     map: &StaticMap,
     batch: u32,
     reps: u32,
+    label: &str,
+    layout: Layout,
 ) -> Result<()> {
     let mut words = Vec::new();
     slab.write_words(Bucket::Rows128, &mut words);
     ensure!(words.len() * 4 == SMALL_SLAB_BYTES);
     let limit = (u64::from(gpu.limits.max_storage_buffer_binding_size)
         .min(gpu.limits.max_buffer_size) as usize
-        / SMALL_SLAB_BYTES.max(DENSE_OBS_BYTES)) as u32;
+        / SMALL_SLAB_BYTES.max(layout.bytes())) as u32;
     ensure!(limit != 0, "adapter cannot bind an ABI slab");
     let chunk = batch.min(limit);
     let b_map = gpu.upload(cast_slice(&map.gpu_words()), wgpu::BufferUsages::STORAGE);
@@ -883,7 +974,7 @@ fn measure(
             })
             .collect();
         let b_views = gpu.upload(cast_slice(&views), wgpu::BufferUsages::STORAGE);
-        let output = output_buffer(gpu, n as usize, false);
+        let output = output_buffer(gpu, n as usize, layout.bytes(), false);
         let bind = gpu.bind(pipe, &[&b_world, &b_map, &b_views, &output]);
         let grid = lite_wgsl::grid(n);
         gpu.run(pipe, &bind, grid, 2);
@@ -896,8 +987,8 @@ fn measure(
     }
     let decisions = f64::from(batch) * f64::from(reps);
     let ns = gpu_sec * 1e9 / decisions;
-    println!("batch {batch} × {reps} (binding {chunk}): GPU {:.3} ms, wall {:.3} ms, {:.2} GB/s, {:.1} ns/decision, K8 {:.2} ns/gf ({:.3}M gf/s), K24 {:.2} ns/gf ({:.3}M gf/s)",
-        gpu_sec * 1000.0, wall_sec * 1000.0, FORECAST_BYTES / ns, ns, ns / 8.0, 8000.0 / ns, ns / 24.0, 24000.0 / ns);
+    println!("{label} batch {batch} × {reps} (binding {chunk}): GPU {:.3} ms, wall {:.3} ms, {:.2} GB/s, {:.1} ns/decision, K8 {:.2} ns/gf ({:.3}M gf/s), K24 {:.2} ns/gf ({:.3}M gf/s)",
+        gpu_sec * 1000.0, wall_sec * 1000.0, layout.logical_bytes() as f64 / ns, ns, ns / 8.0, 8000.0 / ns, ns / 24.0, 24000.0 / ns);
     Ok(())
 }
 
@@ -909,21 +1000,13 @@ pub fn run(
     reps: u32,
     label: &str,
     cpu_only: bool,
+    density_sweep: bool,
 ) -> Result<()> {
     ensure!(
         reps != 0 && !batches.is_empty() && batches.iter().all(|&n| n != 0),
         "batch and reps must be positive"
     );
-    let module = wgpu::naga::front::wgsl::parse_str(OBS_ENCODE_WGSL)
-        .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(OBS_ENCODE_WGSL)))?;
-    wgpu::naga::valid::Validator::new(
-        wgpu::naga::valid::ValidationFlags::all(),
-        // The core WGSL pack2x16float builtin does not require the optional f16 type.
-        wgpu::naga::valid::Capabilities::default()
-            | wgpu::naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
-    )
-    .validate(&module)
-    .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(OBS_ENCODE_WGSL)))?;
+    validate_shader(OBS_ENCODE_WGSL)?;
     let assets = Assets::load(data, map_path)?;
     let t = assets.tables();
     let map = StaticMap::from_tables(&t, map_resources(&t));
@@ -965,22 +1048,85 @@ pub fn run(
 
     let gpu = lite_wgsl::gpu()?;
     println!("adapter {} [{label}]", gpu.name);
-    let pipe = gpu.pipeline(OBS_ENCODE_WGSL, "encode");
     let (slab, timing_map) = reference(&map, t.map.tile_width, t.map.tile_height);
-    let n = check_gpu(&gpu, &pipe, &fixtures, &map)?
-        + check_gpu(
-            &gpu,
-            &pipe,
-            &[Fixture {
-                name: "128-row timing reference",
-                slab: slab.clone(),
-            }],
-            &timing_map,
-        )?;
-    println!("CPU/GPU parity: {n} pages × {DENSE_OBS_BYTES} bytes, both POVs");
-    println!("Astra M4 reference: 1,144.2 ns/decision, 143.03 ns/gf at K=8, {FORECAST_BYTES} logical B/decision");
-    for &batch in batches {
-        measure(&gpu, &pipe, &slab, &timing_map, batch, reps)?;
+    let timing_fixture = [Fixture {
+        name: "128-row timing reference",
+        slab,
+    }];
+    let (odd_fixture, odd_map) = density_edge_fixture(&map);
+    let (small_slab, small_map) = reference(&map, 43, 61);
+    let small_fixture = [Fixture {
+        name: "43x61, padded minimap",
+        slab: small_slab,
+    }];
+    let odd_fixture = [odd_fixture];
+
+    let mut variants = vec![("2k", OBS_ENCODE_WGSL)];
+    let four_k;
+    if density_sweep {
+        four_k = OBS_ENCODE_WGSL.replace(
+            "const DENSITY_WORDS: u32 = 512u;",
+            "const DENSITY_WORDS: u32 = 1024u;",
+        );
+        ensure!(
+            four_k != OBS_ENCODE_WGSL,
+            "density sweep did not specialize the shader"
+        );
+        validate_shader(&four_k)?;
+        variants.push(("4k", &four_k));
     }
+    let mut encoders = Vec::new();
+    for (scratch, source) in variants {
+        for layout in [Layout::Dense, Layout::Compact] {
+            let name = format!("{}-{scratch}", layout.name());
+            let pipe = gpu.pipeline(source, layout.entry());
+            let verify = |fixtures: &[Fixture], map: &StaticMap| match layout {
+                Layout::Dense => check_gpu(&gpu, &pipe, fixtures, map, encode_obs_cpu),
+                Layout::Compact => check_gpu(&gpu, &pipe, fixtures, map, encode_obs_compact_cpu),
+            };
+            let parity = verify(&fixtures, &map)? + verify(&timing_fixture, &timing_map)?;
+            let edge = verify(&odd_fixture, &odd_map)? + verify(&small_fixture, &small_map)?;
+            println!(
+                "CPU/GPU parity {name}: {parity}/{parity} pages × {} bytes, plus {edge} edge pages",
+                layout.bytes()
+            );
+            encoders.push((name, layout, pipe));
+        }
+    }
+    for (i, &batch) in batches.iter().enumerate() {
+        // Reverse the order on alternating batches. The A/B runner also reverses the batch order.
+        for j in 0..encoders.len() {
+            let j = if i % 2 == 0 {
+                j
+            } else {
+                encoders.len() - 1 - j
+            };
+            let (name, layout, pipe) = &encoders[j];
+            measure(
+                &gpu,
+                pipe,
+                &timing_fixture[0].slab,
+                &timing_map,
+                batch,
+                reps,
+                name,
+                *layout,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_shader(source: &str) -> Result<()> {
+    let module = wgpu::naga::front::wgsl::parse_str(source)
+        .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(source)))?;
+    wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        // The core WGSL pack2x16float builtin does not require the optional f16 type.
+        wgpu::naga::valid::Capabilities::default()
+            | wgpu::naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+    )
+    .validate(&module)
+    .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(source)))?;
     Ok(())
 }

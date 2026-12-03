@@ -234,6 +234,9 @@ enum Cmd {
         /// Run the exact projection, fog and action acceptance checks without opening a GPU.
         #[arg(long)]
         cpu_only: bool,
+        /// Also verify and time the 4 KiB density scratch variant.
+        #[arg(long)]
+        density_sweep: bool,
     },
     /// BW-lite L1 as a native WGSL kernel: bit-exact check against the CPU reference, then game-frames/s.
     LiteWgsl {
@@ -343,8 +346,8 @@ fn main() -> Result<()> {
         Cmd::LiteDmg { seeds, map } => lite::dmg_audit(&cli.data_dir, &map, seeds),
         Cmd::LiteCurve { scenario, seeds, every, theta, map } => lite::curve(&cli.data_dir, &map, &scenario, seeds, every, &theta),
         Cmd::LiteGpu { scenario, batch, reps, theta, msl, label, map } => lite_gpu::run(&cli.data_dir, &map, &scenario, batch, &msl, reps, &theta, &label),
-        Cmd::AbiBench { batch, reps, label, map, parity, cpu_only } =>
-            abi_bench::run(&cli.data_dir, &map, &parity, &batch, reps, &label, cpu_only),
+        Cmd::AbiBench { batch, reps, label, map, parity, cpu_only, density_sweep } =>
+            abi_bench::run(&cli.data_dir, &map, &parity, &batch, reps, &label, cpu_only, density_sweep),
         Cmd::LiteWgsl { scenario, batch, reps, gpw, k, sweep, theta, label, map } => {
             if !lite_wgsl::run(&cli.data_dir, &map, &scenario, batch, reps, gpw, k, sweep, &theta, &label)? {
                 std::process::exit(1);
