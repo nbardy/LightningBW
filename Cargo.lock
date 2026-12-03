@@ -137,6 +137,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "bw-core"
+version = "0.1.0"
+dependencies = [
+ "bw-sim",
+ "bytemuck",
+ "half",
+]
+
+[[package]]
 name = "bw-data"
 version = "0.1.0"
 dependencies = [
@@ -190,11 +199,13 @@ name = "bwctl"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bw-core",
  "bw-data",
  "bw-gpu",
  "bw-lightning",
  "bw-lite",
  "bw-sim",
+ "bytemuck",
  "clap",
  "pollster",
  "wgpu",
