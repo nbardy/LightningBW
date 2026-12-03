@@ -27,10 +27,43 @@ pub struct SkipCache {
     /// Last known finder index of each unit's edges (x.from, x.to, y.from, y.to): only a hint, verified before use
     /// (unit_finder::edge_reinsert).
     pub finder_hint: [[u16; 4]; UNIT_CAP as usize],
+    /// `reveal_sight_at` tile lists: key -> (start, len) in `vision_tiles` (vision_fog_creep::reveal_sight_cached).
+    pub vision: std::collections::HashMap<(u32, u32, u32), (u32, u32), FastHash>,
+    pub vision_tiles: std::vec::Vec<u16>,
 }
 impl SkipCache {
-    pub const fn new() -> Self {
-        SkipCache { tv_epoch: 0, sprite: [NO_KEY; UNIT_CAP as usize], finder_hint: [[0; 4]; UNIT_CAP as usize] }
+    pub fn new() -> Self {
+        SkipCache {
+            tv_epoch: 0,
+            sprite: [NO_KEY; UNIT_CAP as usize],
+            finder_hint: [[0; 4]; UNIT_CAP as usize],
+            vision: std::collections::HashMap::with_hasher(FastHash),
+            vision_tiles: std::vec::Vec::new(),
+        }
+    }
+}
+
+/// Multiplicative hasher for the small integer keys above (no DoS concern: keys are game coordinates).
+#[derive(Clone, Copy, Default)]
+pub struct FastHash;
+pub struct FastHasher(u64);
+impl std::hash::BuildHasher for FastHash {
+    type Hasher = FastHasher;
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(0)
+    }
+}
+impl std::hash::Hasher for FastHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, b: &[u8]) {
+        for &x in b {
+            self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7cc1_b727_220a_95);
+        }
+    }
+    fn write_u32(&mut self, x: u32) {
+        self.0 = (self.0.rotate_left(5) ^ x as u64).wrapping_mul(0x51_7cc1_b727_220a_95);
     }
 }
 

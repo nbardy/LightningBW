@@ -32,3 +32,29 @@ print(f"next_frame samples {base}")
 for k, v in sorted(incl.items(), key=lambda x: -x[1])[:N]:
     if v > base: continue
     print(f"{100*v/base:6.1f}% incl {100*max(selfc[k],0)/base:6.1f}% self  {k}")
+
+# self samples by source line (sample annotates each node with file:line); BWSIM_LINES=N prints the top N
+import os
+if os.environ.get("BWSIM_LINES"):
+    nl = re.compile(r"^([\s+!:|]*)(\d+) .*?\s(\S+\.rs:\d+)\s*$")
+    rows, cnt_line = [], defaultdict(int)
+    for l in lines:
+        m = node.match(l)
+        if not m:
+            continue
+        lm = re.search(r"(\S+\.rs:\d+)\s*$", l)
+        rows.append((len(m.group(1)), int(m.group(2)), lm.group(1) if lm else "?"))
+    for i, (d, c, ln) in enumerate(rows):
+        kids, j = 0, i + 1
+        while j < len(rows) and rows[j][0] > d:
+            if rows[j][0] == min(r[0] for r in rows[i + 1:j + 1]):
+                pass
+            j += 1
+        # direct children: depth == next depth level after d
+        sub = [r for r in rows[i + 1:j]]
+        if sub:
+            dd = min(r[0] for r in sub)
+            kids = sum(r[1] for r in sub if r[0] == dd)
+        cnt_line[ln] += c - kids
+    for ln, c in sorted(cnt_line.items(), key=lambda x: -x[1])[: int(os.environ["BWSIM_LINES"])]:
+        print(f"{100*c/base:6.2f}%  {ln}")
