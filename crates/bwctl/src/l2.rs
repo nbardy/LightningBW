@@ -210,6 +210,51 @@ pub fn exact_policy(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], sl
     out
 }
 
+/// The full bench.cpp TvT game on the exact engine: both players run `think` and attack-move every idle marine at the
+/// enemy start once 16 exist. Samples both players every `every` frames.
+pub fn exact_tvt(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], slot: [i32; 2], seed: u32, frames: i32, every: i32) -> Vec<[Sample; 2]> {
+    let mut g = GameState::new(CpuMem::new(), t);
+    g.mem.buf.copy_from_slice(snap);
+    g.sc = Scratch::default();
+    g.set0(game::lcg_rand_state, seed);
+    let brain = || Brain { last_build: -100000, events: Vec::new(), first_try: None };
+    let mut b = [brain(), brain()];
+    let mut attacking = [false; 2];
+    let mut out = Vec::new();
+    for f in 0..=frames {
+        if f % every == 0 {
+            out.push([sample(&g, slot[0]), sample(&g, slot[1])]);
+        }
+        if f == frames {
+            break;
+        }
+        if f % 8 == 0 {
+            for p in 0..2 {
+                think(&mut g, a, slot[p], f, &mut b[p]);
+                let marines: Vec<UnitId> = econ::units_of(&g, slot[p]).into_iter().filter(|&u| g.get(thingy::hp, u) > 0 && g.get(unit::unit_type, u) as u16 == MARINE).collect();
+                attacking[p] |= marines.len() >= 16;
+                if !attacking[p] {
+                    continue;
+                }
+                let idle: Vec<UnitId> = marines
+                    .into_iter()
+                    .filter(|&u| {
+                        let o = g.get(unit::order_type, u) as u16;
+                        completed(&g, u) && (o == orders::PlayerGuard || o == orders::Guard || o == orders::Nothing)
+                    })
+                    .collect();
+                let e = a.start_locations[slot[1 - p] as usize];
+                for group in idle.chunks(12) {
+                    action_select(&mut g, slot[p], group);
+                    bw_sim::actions::action_order(&mut g, slot[p], orders::AttackMove, xy(e[0], e[1]), bw_sim::types::NIL, ut::None, false);
+                }
+            }
+        }
+        frame::next_frame(&mut g);
+    }
+    out
+}
+
 pub fn bot_params(a: &Assets, dist: &[i32], lat: &Latency) -> BotParams {
     let c = |ty: u16| {
         let r = &a.units[ty as usize];

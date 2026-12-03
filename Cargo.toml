@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/bw-rows", "crates/bw-lite", "crates/bw-data", "crates/bw-gpu", "crates/bwctl", "crates/bw-sim"]
+members = ["crates/bw-rows", "crates/bw-lite", "crates/bw-lightning", "crates/bw-data", "crates/bw-gpu", "crates/bwctl", "crates/bw-sim"]
 
 [workspace.package]
 edition = "2021"

@@ -15,6 +15,7 @@ bw-data = { path = "../bw-data" }
 bw-gpu = { path = "../bw-gpu" }
 bw-sim = { path = "../bw-sim" }
 bw-lite = { path = "../bw-lite" }
+bw-lightning = { path = "../bw-lightning" }
 anyhow.workspace = true
 clap.workspace = true
 wgpu.workspace = true

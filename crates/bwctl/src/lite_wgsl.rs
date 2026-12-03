@@ -39,7 +39,7 @@ pub(crate) fn gpu() -> Result<Gpu> {
     let mut desc = wgpu::DeviceDescriptor::default();
     desc.required_limits = limits.clone();
     // the lite-wgsl kernel needs subgroup ballots and barriers (one game = one 32-lane subgroup)
-    desc.required_features = ad.features() & (wgpu::Features::SUBGROUP | wgpu::Features::SUBGROUP_BARRIER);
+    desc.required_features = ad.features() & (wgpu::Features::SUBGROUP | wgpu::Features::SUBGROUP_BARRIER | wgpu::Features::TIMESTAMP_QUERY);
     let features = desc.required_features;
     let (dev, q) = pollster::block_on(ad.request_device(&desc))?;
     Ok(Gpu { dev, q, name: ad.get_info().name, limits, features })

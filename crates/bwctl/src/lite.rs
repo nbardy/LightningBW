@@ -112,7 +112,8 @@ pub fn run_exact(d: &bw_data::GameData, t: &bw_sim::tables::Tables<'_>, l: &micr
 }
 
 pub(crate) fn par<T: Send, F: Fn(u32) -> T + Sync>(seeds: &[u32], f: F) -> Vec<T> {
-    let nt = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(10);
+    // BWCTL_THREADS keeps a run inside the CPU budget it declared to agent-build
+    let nt = std::env::var("BWCTL_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(10)).max(1);
     let chunk = (seeds.len() + nt - 1) / nt;
     let mut out: Vec<Vec<T>> = Vec::new();
     std::thread::scope(|sc| {

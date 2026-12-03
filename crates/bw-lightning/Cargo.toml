@@ -1,0 +1,7 @@
+[package]
+name = "bw-lightning"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+bw-lite = { path = "../bw-lite" }

@@ -158,6 +158,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bw-lightning"
+version = "0.1.0"
+dependencies = [
+ "bw-lite",
+]
+
+[[package]]
 name = "bw-lite"
 version = "0.1.0"
 
@@ -185,6 +192,7 @@ dependencies = [
  "anyhow",
  "bw-data",
  "bw-gpu",
+ "bw-lightning",
  "bw-lite",
  "bw-sim",
  "clap",

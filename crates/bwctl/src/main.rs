@@ -6,6 +6,7 @@ use std::path::PathBuf;
 mod econ;
 mod gpu_probe;
 mod l2;
+mod lightning;
 mod lite;
 mod lite_gpu;
 mod lite_tables;
@@ -244,6 +245,36 @@ enum Cmd {
         #[arg(long, default_value = micro::MAP)]
         map: PathBuf,
     },
+    /// BW-Lightning GPU engines (macro: whole TvT games; micro: 12 v 12): CPU/GPU parity, equivalent game-frames/s and
+    /// fidelity against the exact engine.
+    LightningGpu {
+        /// macro, micro or all
+        #[arg(long, default_value = "all")]
+        mode: String,
+        /// games in flight (0 = 65536 macro, 32768 micro)
+        #[arg(long, default_value_t = 0)]
+        batch: u32,
+        /// timed dispatches (0 = 3 full-game dispatches, or one episode's worth of K-tick steps)
+        #[arg(long, default_value_t = 0)]
+        reps: u32,
+        /// 0 = whole games per dispatch; K > 0 = K ticks per dispatch, state persisted, finished games reset
+        #[arg(long, default_value_t = 0)]
+        k: u32,
+        /// micro calibration overrides: walk, slack, rt, stagger, range
+        #[arg(long, default_value = "")]
+        theta: String,
+        /// fidelity against the exact engine only, no GPU
+        #[arg(long)]
+        cpu_only: bool,
+        /// skip the exact-engine comparisons
+        #[arg(long)]
+        no_fidelity: bool,
+        /// free text recorded next to the number, e.g. "contended: other job holds 50% GPU"
+        #[arg(long, default_value = "unlabeled")]
+        label: String,
+        #[arg(long, default_value = micro::MAP)]
+        map: PathBuf,
+    },
     /// GPU memory-hierarchy probe (native WGSL): pointer-chase latency/throughput 4 KB..64 MB, workgroup-memory occupancy.
     GpuProbe {
         #[arg(long, default_value = "unlabeled")]
@@ -297,6 +328,13 @@ fn main() -> Result<()> {
         Cmd::LiteGpu { scenario, batch, reps, theta, msl, label, map } => lite_gpu::run(&cli.data_dir, &map, &scenario, batch, &msl, reps, &theta, &label),
         Cmd::LiteWgsl { scenario, batch, reps, gpw, k, sweep, theta, label, map } => {
             if !lite_wgsl::run(&cli.data_dir, &map, &scenario, batch, reps, gpw, k, sweep, &theta, &label)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Cmd::LightningGpu { mode, batch, reps, k, theta, cpu_only, no_fidelity, label, map } => {
+            let o = lightning::Opts { batch, reps, k, theta, cpu_only, fidelity: !no_fidelity, label };
+            if !lightning::run(&cli.data_dir, &map, &mode, &o)? {
                 std::process::exit(1);
             }
             Ok(())
