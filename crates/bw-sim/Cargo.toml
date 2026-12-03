@@ -24,7 +24,7 @@ gpu_path = ["blob_tables"]
 # Per-call effect classification + timing of the frame driver (prof.rs, docs/exact_skip_design.md). CPU only.
 profile = ["std"]
 # Exact skips of provably idle per-unit work (docs/exact_skip_design.md).
-skip = []
+skip = ["std"]
 
 # Read-only damage-event log in bullet_deal_damage (BW-lite fidelity work). CPU only.
 dmglog = ["std"]

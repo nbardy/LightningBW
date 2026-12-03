@@ -215,6 +215,13 @@ pub fn update_units<M: Mem>(g: &mut GameState<'_, M>) {
     while u != NIL {
         g.sc.iscript_flingy = u;
         g.sc.iscript_unit = u;
+        // skip: `UM_Lump` (~150 neutral resources per frame) is `return false`, so off fog frames and without a subunit
+        // update_unit_movement writes nothing (execute_movement returns update_tiles == false, no subunit step).
+        #[cfg(feature = "skip")]
+        if !g.sc.update_tiles && g.get(unit::movement_state, u) == enums::movement_states::UM_Lump && g.get(unit::subunit, u) == NIL {
+            u = g.link_next(link, u);
+            continue;
+        }
         prof!(g, Move, u, fm::update_unit_movement(g, u));
         u = g.link_next(link, u);
     }

@@ -110,6 +110,17 @@ pub const REC_LEVELS: u32 = 4;
 pub trait Mem: Sized {
     fn rd(&self, w: u32) -> u32;
     fn wr(&mut self, w: u32, v: u32);
+    /// Word `rec + off`: `rec` is a record's first word (computed from the slot), `off` a compile-time field offset.
+    /// Same word as `rd(rec + off)`; split so `CpuMem` can fold `off` into the load's addressing mode (one `ldr`
+    /// per field instead of `mov`/`add`/`ldr` on a u32-wrapped index).
+    #[inline(always)]
+    fn rd2(&self, rec: u32, off: u32) -> u32 {
+        self.rd(rec.wrapping_add(off))
+    }
+    #[inline(always)]
+    fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+        self.wr(rec.wrapping_add(off), v)
+    }
 
     fn rec_iscript_execute(g: &mut GameState<'_, Self>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
         crate::iscript::iscript_execute(g, image, state, noop, distance_moved, allow_main_image_destruction)
@@ -178,6 +189,14 @@ macro_rules! down_level {
             fn wr(&mut self, w: u32, v: u32) {
                 self.0.wr(w, v)
             }
+            #[inline(always)]
+            fn rd2(&self, rec: u32, off: u32) -> u32 {
+                self.0.rd2(rec, off)
+            }
+            #[inline(always)]
+            fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+                self.0.wr2(rec, off, v)
+            }
             rec_down!($next);
         }
     };
@@ -194,6 +213,14 @@ macro_rules! down_floor {
             #[inline(always)]
             fn wr(&mut self, w: u32, v: u32) {
                 self.0.wr(w, v)
+            }
+            #[inline(always)]
+            fn rd2(&self, rec: u32, off: u32) -> u32 {
+                self.0.rd2(rec, off)
+            }
+            #[inline(always)]
+            fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+                self.0.wr2(rec, off, v)
             }
             fn rec_iscript_execute(g: &mut GameState<'_, Self>, _: ImageId, _: &mut IscriptState, _: bool, _: &mut Fp8, _: bool) -> bool {
                 g.fail(ErrorFlag::Depth, Rec::IscriptExecute as u32);
@@ -260,6 +287,20 @@ impl Mem for CpuMem {
         #[cfg(feature = "profile")]
         crate::prof::on_write(w, unsafe { *self.buf.get_unchecked(w as usize) }, v);
         unsafe { *self.buf.get_unchecked_mut(w as usize) = v }
+    }
+    // `rec` is in range for every valid slot (tables with `first > 0` wrap below zero only in `Fld::base`, never in
+    // `rec`), so `buf + rec` is an in-bounds record pointer and `+ off` becomes the load's immediate offset.
+    #[inline(always)]
+    fn rd2(&self, rec: u32, off: u32) -> u32 {
+        debug_assert!((rec as usize + off as usize) < self.buf.len());
+        unsafe { *self.buf.as_ptr().add(rec as usize).add(off as usize) }
+    }
+    #[inline(always)]
+    fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+        debug_assert!((rec as usize + off as usize) < self.buf.len());
+        #[cfg(feature = "profile")]
+        crate::prof::on_write(rec + off, unsafe { *self.buf.as_ptr().add(rec as usize).add(off as usize) }, v);
+        unsafe { *self.buf.as_mut_ptr().add(rec as usize).add(off as usize) = v }
     }
 }
 

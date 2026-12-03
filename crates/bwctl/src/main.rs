@@ -3,6 +3,7 @@ use bw_data::{chk::Map, tileset::TILESET_NAMES, GameData};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
+mod bench_exact;
 mod econ;
 mod l2;
 mod lite;
@@ -65,6 +66,23 @@ enum Cmd {
         /// no per-frame hashing: just time the replay
         #[arg(long)]
         time_only: bool,
+    },
+    /// Exact-engine throughput timed like bench.cpp `--mode scale` / `--mode micro` (A/B against openbw_bench).
+    BenchExact {
+        /// `tt`/`tz`/... (recorded full games from --parity-dir) or `wraith_muta`/`mvz`
+        #[arg(long, default_value = "tt")]
+        scenario: String,
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+        /// full games: per thread (bench.cpp scale); micro: total (bench.cpp micro)
+        #[arg(long, default_value_t = 1)]
+        games: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u32,
+        #[arg(long, default_value = "data/parity")]
+        parity_dir: PathBuf,
+        #[arg(long, default_value = micro::MAP)]
+        map: PathBuf,
     },
     /// First differing frame/unit/field between two oracle-format traces.
     TraceDiff { a: PathBuf, b: PathBuf },
@@ -261,6 +279,12 @@ fn main() -> Result<()> {
         Cmd::LiteDmg { seeds, map } => lite::dmg_audit(&cli.data_dir, &map, seeds),
         Cmd::LiteCurve { scenario, seeds, every, theta, map } => lite::curve(&cli.data_dir, &map, &scenario, seeds, every, &theta),
         Cmd::LiteGpu { scenario, batch, reps, theta, msl, label, map } => lite_gpu::run(&cli.data_dir, &map, &scenario, batch, &msl, reps, &theta, &label),
+        Cmd::BenchExact { scenario, threads, games, seed, parity_dir, map } => {
+            if !bench_exact::run(&cli.data_dir, &map, &parity_dir, &scenario, threads, games, seed)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Cmd::TraceDiff { a, b } => {
             if !micro::trace_diff(&a, &b)? {
                 std::process::exit(1);

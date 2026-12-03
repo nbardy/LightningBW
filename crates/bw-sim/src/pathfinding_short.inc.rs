@@ -1344,6 +1344,62 @@ fn sp_len<M: Mem>(g: &GameState<'_, M>, a: Xy, b: Xy) -> Fp8 {
 /// bwgame.h:9421-10560 (1140 lines). C++: `void pathfinder_find_short_path(pathfinder& pf, xy target, const regions_t::region* target_region) const`
 /// `target_region == NIL` is nullptr.
 pub fn pathfinder_find_short_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, target: Xy, target_region: RegionId) {
+    // `skip` (CPU): reuse one per-thread scratch instead of initializing ~30 KB of arrays per search. Exact: every
+    // array is read only below its length (`le_len`, `nb_len`, `va_len`, `av_len`, `nn`, `open_len`), all of which
+    // are reset below, and every node is written whole on creation.
+    #[cfg(feature = "skip")]
+    {
+        SP_BUFS.with(|b| find_short_path_in(g, pf, target, target_region, &mut b.borrow_mut()));
+    }
+    #[cfg(not(feature = "skip"))]
+    {
+        let mut b = SpBufs::new();
+        find_short_path_in(g, pf, target, target_region, &mut b);
+    }
+}
+
+/// Arrays of one short-path search (`pf_search` containers, `all_nodes`, `open`).
+struct SpBufs {
+    w: SpW,
+    nodes: [SpNode; SP_NODE_CAP],
+    open: [u16; SP_OPEN_CAP],
+}
+impl SpBufs {
+    fn new() -> Self {
+        let empty_edge = ContourRow { v: [0; 3], dir: 0, flags: 0 };
+        SpBufs {
+            w: SpW {
+                target_unit: NIL,
+                inner: [0; 4],
+                outer: [0; 4],
+                target_unit_bb: Rect { from: Xy { x: 0, y: 0 }, to: Xy { x: 0, y: 0 } },
+                target: Xy { x: 0, y: 0 },
+                has_found_goal: false,
+                cur_pos: Xy { x: 0, y: 0 },
+                cur_pos_max: Xy { x: 0, y: 0 },
+                cur_pos_min: Xy { x: 0, y: 0 },
+                le: [[empty_edge; SP_LOCAL_EDGE_CAP]; 4],
+                le_len: [0; 4],
+                ne: [-1; 4],
+                nb: [SpNeighbor { pos: Xy { x: 0, y: 0 }, flags: 0, is_goal: false }; SP_NEIGHBOR_CAP],
+                nb_len: 0,
+                va: [Rect { from: Xy { x: 0, y: 0 }, to: Xy { x: 0, y: 0 } }; SP_VISITED_AREA_CAP],
+                va_len: 0,
+                av: [SpVisited { x: 0, n: 0, y: [[0; 2]; SP_AREA_Y_CAP] }; SP_AREA_X_CAP + 1],
+                av_len: 0,
+                ovf: false,
+            },
+            nodes: [SpNode::new(); SP_NODE_CAP],
+            open: [0u16; SP_OPEN_CAP],
+        }
+    }
+}
+#[cfg(feature = "skip")]
+std::thread_local! {
+    static SP_BUFS: core::cell::RefCell<std::boxed::Box<SpBufs>> = core::cell::RefCell::new(std::boxed::Box::new(SpBufs::new()));
+}
+
+fn find_short_path_in<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, target: Xy, target_region: RegionId, b: &mut SpBufs) {
     // bwgame.h:9422
     let target_is_destination = target == pf.destination;
     let target_region_walkable = target_region != NIL && region_walkable(g, target_region);
@@ -1372,34 +1428,28 @@ pub fn pathfinder_find_short_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pat
         let t = g.t;
         [t.map.contours[0], t.map.contours[1], t.map.contours[2], t.map.contours[3]]
     };
-    let empty_edge = ContourRow { v: [0; 3], dir: 0, flags: 0 };
-    let mut w = SpW {
-        target_unit: pf.target_unit,
-        inner: [du, -dr, -dd, dl],
-        outer: [du + 1, -dr - 1, -dd - 1, dl + 1],
-        target_unit_bb: pf.target_unit_bb,
-        target,
-        has_found_goal: false,
-        cur_pos: Xy { x: 0, y: 0 },
-        cur_pos_max: Xy { x: 0, y: 0 },
-        cur_pos_min: Xy { x: 0, y: 0 },
-        le: [[empty_edge; SP_LOCAL_EDGE_CAP]; 4],
-        le_len: [0; 4],
-        ne: [-1; 4],
-        nb: [SpNeighbor { pos: Xy { x: 0, y: 0 }, flags: 0, is_goal: false }; SP_NEIGHBOR_CAP],
-        nb_len: 0,
-        va: [Rect { from: Xy { x: 0, y: 0 }, to: Xy { x: 0, y: 0 } }; SP_VISITED_AREA_CAP],
-        va_len: 0,
-        av: [SpVisited { x: 0, n: 0, y: [[0; 2]; SP_AREA_Y_CAP] }; SP_AREA_X_CAP + 1],
-        av_len: 0,
-        ovf: false,
-    };
+    let SpBufs { w, nodes, open } = b;
+    // every non-array field of `pf_search w` starts fresh (the arrays are only read below their lengths)
+    w.target_unit = pf.target_unit;
+    w.inner = [du, -dr, -dd, dl];
+    w.outer = [du + 1, -dr - 1, -dd - 1, dl + 1];
+    w.target_unit_bb = pf.target_unit_bb;
+    w.target = target;
+    w.has_found_goal = false;
+    w.cur_pos = Xy { x: 0, y: 0 };
+    w.cur_pos_max = Xy { x: 0, y: 0 };
+    w.cur_pos_min = Xy { x: 0, y: 0 };
+    w.le_len = [0; 4];
+    w.ne = [-1; 4];
+    w.nb_len = 0;
+    w.va_len = 0;
+    w.av_len = 0;
+    w.ovf = false;
 
     // bwgame.h:9468 nodes
-    let mut open = [0u16; SP_OPEN_CAP];
     let mut open_len = 0usize;
-    let mut nodes = [SpNode::new(); SP_NODE_CAP];
     let mut nn = 1usize;
+    nodes[0] = SpNode::new();
     {
         let s = &mut nodes[0];
         s.pos = pf.source;
@@ -1412,7 +1462,7 @@ pub fn pathfinder_find_short_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pat
     macro_rules! heap_up {
         ($e:expr) => {{
             let nd = &nodes;
-            binary_heap_up(&*g, &mut open, open_len, $e as u32, |a: u16, b: u16| {
+            binary_heap_up(&*g, open, open_len, $e as u32, |a: u16, b: u16| {
                 nd[a as usize].estimated_final_cost < nd[b as usize].estimated_final_cost
             });
         }};
@@ -1444,7 +1494,7 @@ pub fn pathfinder_find_short_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pat
         open_len -= 1;
         {
             let nd = &nodes;
-            binary_heap_down(&*g, &mut open, open_len, 0, |a: u16, b: u16| {
+            binary_heap_down(&*g, open, open_len, 0, |a: u16, b: u16| {
                 nd[a as usize].estimated_final_cost < nd[b as usize].estimated_final_cost
             });
         }

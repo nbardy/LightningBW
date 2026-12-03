@@ -50,10 +50,10 @@ impl<'t, M: Mem> GameState<'t, M> {
         GameState { mem, t, sc: Scratch::default(), #[cfg(feature = "skip")] skip: crate::skip::SkipCache::new() }
     }
 
-    /// Word address of record `slot` of field `f` (wrapping: tables with `first > 0` have a base below zero).
+    /// First word of record `slot` of field `f`'s table (wrapping: tables with `first > 0` have a base below zero).
     #[inline(always)]
-    fn addr<T>(f: Fld<T>, slot: u32) -> u32 {
-        f.base.wrapping_add(slot.wrapping_mul(f.stride)).wrapping_add(f.off)
+    fn rec<T>(f: Fld<T>, slot: u32) -> u32 {
+        f.base.wrapping_add(slot.wrapping_mul(f.stride))
     }
     /// Singleton-table (`layout::game`) scalar.
     #[inline(always)]
@@ -66,35 +66,37 @@ impl<'t, M: Mem> GameState<'t, M> {
     }
     #[inline(always)]
     pub fn get<T: Word>(&self, f: Fld<T>, slot: impl Into<u32>) -> T {
-        T::from_w(self.mem.rd(Self::addr(f, slot.into())))
+        T::from_w(self.mem.rd2(Self::rec(f, slot.into()), f.off))
     }
     #[inline(always)]
     pub fn set<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, v: T) {
-        self.mem.wr(Self::addr(f, slot.into()), v.to_w())
+        self.mem.wr2(Self::rec(f, slot.into()), f.off, v.to_w())
     }
     /// Element `i` of an array field (packed `32 / T::BITS` per word).
     #[inline(always)]
     pub fn get_at<T: Word>(&self, f: Fld<T>, slot: impl Into<u32>, i: u32) -> T {
         let per = 32 / T::BITS;
-        let w = Self::addr(f, slot.into()).wrapping_add(i / per);
+        let r = Self::rec(f, slot.into());
+        let o = f.off.wrapping_add(i / per);
         if per == 1 {
-            T::from_w(self.mem.rd(w))
+            T::from_w(self.mem.rd2(r, o))
         } else {
             let sh = (i % per) * T::BITS;
-            T::from_w((self.mem.rd(w) >> sh) & ((1u32 << T::BITS) - 1))
+            T::from_w((self.mem.rd2(r, o) >> sh) & ((1u32 << T::BITS) - 1))
         }
     }
     #[inline(always)]
     pub fn set_at<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, i: u32, v: T) {
         let per = 32 / T::BITS;
-        let w = Self::addr(f, slot.into()).wrapping_add(i / per);
+        let r = Self::rec(f, slot.into());
+        let o = f.off.wrapping_add(i / per);
         if per == 1 {
-            self.mem.wr(w, v.to_w())
+            self.mem.wr2(r, o, v.to_w())
         } else {
             let sh = (i % per) * T::BITS;
             let m = ((1u32 << T::BITS) - 1) << sh;
-            let old = self.mem.rd(w);
-            self.mem.wr(w, (old & !m) | ((v.to_w() << sh) & m));
+            let old = self.mem.rd2(r, o);
+            self.mem.wr2(r, o, (old & !m) | ((v.to_w() << sh) & m));
         }
     }
     /// `[i32; 2]` field as `Xy` (positions, targets; fp8 fields give raw fp8).
@@ -132,10 +134,10 @@ impl<'t, M: Mem> GameState<'t, M> {
             k += 1;
         }
         let full = n / per;
-        let base = Self::addr(f, slot.into());
+        let base = Self::rec(f, slot.into());
         let mut i = 0;
         while i < full {
-            self.mem.wr(base + i, word);
+            self.mem.wr2(base, f.off + i, word);
             i += 1;
         }
         let mut j = full * per;

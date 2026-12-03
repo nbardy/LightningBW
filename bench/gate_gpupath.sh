@@ -1,5 +1,5 @@
 #!/bin/sh
-# CPU gate for the exact GPU code path: build with `--features gpu_path --target-dir target/gpupath`, then run this.
+# CPU gate for the exact GPU code path: build with `--no-default-features --features gpu_path --target-dir target/gpupath`, then run this.
 # Micro seeds (both scenarios) + TvT parity 1-3, then an A/B of replay speed (default vs gpu_path), alternating.
 cd "$(dirname "$0")/.."
 G=target/gpupath/release/bwctl; D=target/release/bwctl
