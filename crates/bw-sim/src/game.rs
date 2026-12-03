@@ -45,6 +45,20 @@ pub const fn list(f: Fld<u16>, slot: u32) -> List {
     List { f, slot }
 }
 
+#[cfg(feature = "std")]
+impl<'t> GameState<'t, CpuMem> {
+    /// Start a new game on this map from a post-load snapshot with `seed` (bench.cpp `Slot::reset`). Keeps the
+    /// skip caches that depend only on the map (vision tile lists) and drops the per-game ones, so a reused
+    /// `GameState` replays exactly like a fresh one.
+    pub fn restore(&mut self, snap: &[u32], seed: u32) {
+        self.mem.buf.copy_from_slice(snap);
+        self.sc = Scratch::default();
+        self.set0(game::lcg_rand_state, seed);
+        #[cfg(feature = "skip")]
+        self.skip.new_game();
+    }
+}
+
 impl<'t, M: Mem> GameState<'t, M> {
     pub fn new(mem: M, t: &'t Tables<'t>) -> Self {
         GameState { mem, t, sc: Scratch::default(), #[cfg(feature = "skip")] skip: crate::skip::SkipCache::new() }

@@ -41,6 +41,11 @@ impl SkipCache {
             vision_tiles: std::vec::Vec::new(),
         }
     }
+    /// A snapshot restore: sprite keys must go (frame numbers repeat across games). The vision lists stay (they are
+    /// a function of the map alone) and so do the finder hints (verified before use).
+    pub fn new_game(&mut self) {
+        self.sprite = [NO_KEY; UNIT_CAP as usize];
+    }
 }
 
 /// Multiplicative hasher for the small integer keys above (no DoS concern: keys are game coordinates).

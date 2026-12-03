@@ -12,13 +12,12 @@
 use crate::replay::{self, Cmd};
 use anyhow::{bail, Result};
 use bw_sim::enums::{orders, unit_types as ut};
-use bw_sim::game::{list, GameState, Scratch};
+use bw_sim::game::{list, GameState};
 use bw_sim::hash::trace_record;
 use bw_sim::layout::*;
 use bw_sim::mem::CpuMem;
 use bw_sim::oracle::{record_hash, Fnv64};
 use bw_sim::owned::Assets;
-use bw_sim::tables::Tables;
 use bw_sim::types::*;
 use bw_sim::{actions, frame, ids};
 use std::path::Path;
@@ -65,13 +64,13 @@ pub fn run(data_dir: &Path, map: &Path, parity_dir: &Path, scenario: &str, threa
         for th in 0..threads {
             let (t, snap, recs, go) = (&t, &snap, &recs, &go);
             hs.push(s.spawn(move || {
-                let mut mem = Some(CpuMem::new());
+                let mut g = GameState::new(CpuMem::new(), t);
                 let mut out = Vec::new();
                 go.wait();
                 let mut i = th;
                 while i < total {
                     let sd = seed + i as u32;
-                    let r = if micro { play_micro(t, &mut mem, snap, slot, sd) } else { play_full(t, &mut mem, snap, &recs[i], sd) };
+                    let r = if micro { play_micro(&mut g, snap, slot, sd) } else { play_full(&mut g, snap, &recs[i], sd) };
                     out.push((i, r));
                     i += threads;
                 }
@@ -109,60 +108,53 @@ pub fn run(data_dir: &Path, map: &Path, parity_dir: &Path, scenario: &str, threa
 }
 
 /// One recorded full game from the post-load snapshot; checksum = FNV of the final golden record.
-fn play_full(t: &Tables<'_>, mem: &mut Option<CpuMem>, snap: &[u32], r: &Full, seed: u32) -> Res {
-    let mut g = GameState::new(mem.take().unwrap(), t);
-    g.mem.buf.copy_from_slice(snap);
-    g.sc = Scratch::default();
-    g.set0(game::lcg_rand_state, seed);
+fn play_full(g: &mut GameState<'_, CpuMem>, snap: &[u32], r: &Full, seed: u32) -> Res {
+    g.restore(snap, seed);
     let mut ci = 0usize;
     let mut f = 0;
     while f < r.end {
         while ci < r.cmds.len() && r.cmds[ci].frame <= f {
             if r.cmds[ci].frame == f {
-                actions::push_command(&mut g, r.cmds[ci].owner, &r.cmds[ci].c);
-                actions::apply_commands(&mut g);
+                actions::push_command(g, r.cmds[ci].owner, &r.cmds[ci].c);
+                actions::apply_commands(g);
             }
             ci += 1;
         }
-        frame::next_frame(&mut g);
+        frame::next_frame(g);
         f += 1;
         if g.failed() {
             break;
         }
     }
-    let w = trace_record(&g).words();
+    let w = trace_record(g).words();
     let mut h = Fnv64::new();
     for x in w {
         h.add(x as u64);
     }
     let ok = w == r.last && !g.failed();
-    *mem = Some(g.mem);
     (f, h.0, ok)
 }
 
 /// bench.cpp `Slot::reset(seed)` + `play_micro(s, nullptr, 2000)`.
-fn play_micro(t: &Tables<'_>, mem: &mut Option<CpuMem>, snap: &[u32], slot: [i32; 2], seed: u32) -> Res {
-    let mut g = GameState::new(mem.take().unwrap(), t);
-    g.mem.buf.copy_from_slice(snap);
-    g.sc = Scratch::default();
-    g.set0(game::lcg_rand_state, seed);
+fn play_micro(g: &mut GameState<'_, CpuMem>, snap: &[u32], slot: [i32; 2], seed: u32) -> Res {
+    g.restore(snap, seed);
     for p in 0..2usize {
-        let mut us = player_units(&g, slot[p]);
+        let mut us = player_units(g, slot[p]);
         us.sort_by_key(|&u| ids::unit_index(u as u32));
-        let enemy = player_units(&g, slot[1 - p]);
+        let enemy = player_units(g, slot[1 - p]);
         let tgt = match enemy.first() {
             Some(&e) => g.get_xy(sprite::position, g.get(thingy::sprite, e)),
             None => xy(0, 0),
         };
-        actions::action_select(&mut g, slot[p], &us);
-        actions::action_order(&mut g, slot[p], orders::AttackMove, tgt, NIL, ut::None, false);
+        actions::action_select(g, slot[p], &us);
+        actions::action_order(g, slot[p], orders::AttackMove, tgt, NIL, ut::None, false);
     }
     let mut all = Fnv64::new();
     let mut f = 0;
     while f < crate::micro::MAX_FRAMES {
-        frame::next_frame(&mut g);
+        frame::next_frame(g);
         if (f & 15) == 15 {
-            all.add(record_hash(&mut g, slot[0], slot[1]));
+            all.add(record_hash(g, slot[0], slot[1]));
         }
         if g.get(player::non_building_counts, slot[0] as u32) == 0 || g.get(player::non_building_counts, slot[1] as u32) == 0 {
             f += 1;
@@ -170,8 +162,7 @@ fn play_micro(t: &Tables<'_>, mem: &mut Option<CpuMem>, snap: &[u32], slot: [i32
         }
         f += 1;
     }
-    all.add(record_hash(&mut g, slot[0], slot[1]));
-    *mem = Some(g.mem);
+    all.add(record_hash(g, slot[0], slot[1]));
     (f, all.0, true)
 }
 
