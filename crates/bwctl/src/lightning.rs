@@ -389,7 +389,7 @@ fn macro_tables(a: &Assets, t: &bw_sim::tables::Tables<'_>) -> Result<Macro> {
     // floating point here: bw_lite::econ::rate_fp8 truncates each worker to whole fp8/frame, losing several percent.
     let dist = {
         let mut g = GameState::new(CpuMem::new(), t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         econ::dists(&econ::base_of(&g, slot[0]).1)
     };
     let mut mp = MineParams::DEFAULT;

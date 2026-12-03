@@ -214,7 +214,7 @@ pub fn exact_policy(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], sl
 /// enemy start once 16 exist. Samples both players every `every` frames.
 pub fn exact_tvt(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], slot: [i32; 2], seed: u32, frames: i32, every: i32) -> Vec<[Sample; 2]> {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(snap);
+    g.mem.words_mut().copy_from_slice(snap);
     g.sc = Scratch::default();
     g.set0(game::lcg_rand_state, seed);
     let brain = || Brain { last_build: -100000, events: Vec::new(), first_try: None };

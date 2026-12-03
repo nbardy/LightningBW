@@ -32,7 +32,7 @@ struct Fixture {
 
 fn restore<'t>(t: &'t Tables<'t>, words: &[u32]) -> Game<'t> {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(words);
+    g.mem.words_mut().copy_from_slice(words);
     g.set0(game::lcg_rand_state, 1);
     g
 }
