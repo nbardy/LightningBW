@@ -1,0 +1,44 @@
+budget cpu 90%/100% | gpu 100%/100%
+POLICY tt scale        kcyc/frame   143.9 kinstr/frame   245.6 frames 43200
+POLICY tt replay-cmds  kcyc/frame   136.1 kinstr/frame   242.9 frames 43200
+POLICY tz scale        kcyc/frame   185.3 kinstr/frame   293.1 frames 41600
+POLICY tz replay-cmds  kcyc/frame   175.3 kinstr/frame   287.9 frames 41600
+## round 1 budget cpu 90%/100% | gpu 100%/100%
+         tt cpp                          kcyc/frame   146.7  kinstr/frame   248.8
+         tt target/ab/bwctl_s7           kcyc/frame   123.7  kinstr/frame   238.6
+         tt target/ab/bwctl_s9           kcyc/frame   131.1  kinstr/frame   267.7
+         tz cpp                          kcyc/frame   166.8  kinstr/frame   282.7
+         tz target/ab/bwctl_s7           kcyc/frame   160.6  kinstr/frame   272.9
+         tz target/ab/bwctl_s9           kcyc/frame   151.6  kinstr/frame   301.6
+wraith_muta cpp                          kcyc/frame    71.0  kinstr/frame   147.1
+wraith_muta target/ab/bwctl_s7           kcyc/frame    68.7  kinstr/frame   154.3
+wraith_muta target/ab/bwctl_s9           kcyc/frame    66.1  kinstr/frame   174.5
+        mvz cpp                          kcyc/frame    99.3  kinstr/frame   190.6
+        mvz target/ab/bwctl_s7           kcyc/frame    87.3  kinstr/frame   191.1
+        mvz target/ab/bwctl_s9           kcyc/frame    93.6  kinstr/frame   215.0
+## round 2 budget cpu 60%/100% | gpu 100%/100%
+         tt cpp                          kcyc/frame   140.5  kinstr/frame   246.4
+         tt target/ab/bwctl_s7           kcyc/frame   130.9  kinstr/frame   240.6
+         tt target/ab/bwctl_s9           kcyc/frame   135.2  kinstr/frame   269.3
+         tz cpp                          kcyc/frame   181.6  kinstr/frame   291.7
+         tz target/ab/bwctl_s7           kcyc/frame   156.1  kinstr/frame   269.5
+         tz target/ab/bwctl_s9           kcyc/frame   166.7  kinstr/frame   308.4
+wraith_muta cpp                          kcyc/frame    75.6  kinstr/frame   149.2
+wraith_muta target/ab/bwctl_s7           kcyc/frame    61.9  kinstr/frame   151.5
+wraith_muta target/ab/bwctl_s9           kcyc/frame    67.6  kinstr/frame   175.3
+        mvz cpp                          kcyc/frame    98.1  kinstr/frame   191.4
+        mvz target/ab/bwctl_s7           kcyc/frame    81.1  kinstr/frame   188.1
+        mvz target/ab/bwctl_s9           kcyc/frame    83.3  kinstr/frame   213.9
+## round 3 budget cpu 85%/100% | gpu 100%/100%
+         tt cpp                          kcyc/frame   136.4  kinstr/frame   244.9
+         tt target/ab/bwctl_s7           kcyc/frame   127.3  kinstr/frame   239.9
+         tt target/ab/bwctl_s9           kcyc/frame   126.1  kinstr/frame   267.6
+         tz cpp                          kcyc/frame   183.7  kinstr/frame   290.2
+         tz target/ab/bwctl_s7           kcyc/frame   140.8  kinstr/frame   266.6
+         tz target/ab/bwctl_s9           kcyc/frame   135.6  kinstr/frame   302.5
+wraith_muta cpp                          kcyc/frame    75.7  kinstr/frame   149.9
+wraith_muta target/ab/bwctl_s7           kcyc/frame    56.6  kinstr/frame   151.8
+wraith_muta target/ab/bwctl_s9           kcyc/frame    63.7  kinstr/frame   175.2
+        mvz cpp                          kcyc/frame    97.9  kinstr/frame   189.8
+        mvz target/ab/bwctl_s7           kcyc/frame    89.0  kinstr/frame   191.0
+        mvz target/ab/bwctl_s9           kcyc/frame    91.1  kinstr/frame   217.1

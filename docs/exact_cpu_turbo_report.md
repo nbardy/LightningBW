@@ -1,8 +1,126 @@
 # Exact CPU turbo: bw-sim vs C++ OpenBW
 
 Branch `perf/bw-exact-turbo`. Every change below is bit-exact.
+
+## Pass 2: audit fixes and two more skips (current)
+
+**The 1.5x target on full games is not met.** Against C++ doing identical work, the current build is about **1.1x per
+core** and **1.2x at 10 threads** on TvT and TvZ. Compared with pass 1 it is flat within noise: the two new skips pay
+for the cost of making `CpuMem` sound.
+
+Binaries: **s7** = pass 1 (`12b6b26`, unsound memory accessors), **s9** = pass 2.
+
+### Audit fixes
+
+| finding | fix |
+|---|---|
+| Release UB behind the safe `Mem` API | `CpuMem` is a fixed `[u32; 2^18]`; every address is taken modulo that capacity, so `rd2(rec, off) == rd(rec.wrapping_add(off))` for every u32. No `unsafe`, no `get_unchecked` in `mem.rs`. `Aosoa` uses checked indexing. Test: `mem::tests::adversarial_addresses_stay_inside_the_memory` |
+| Vision lists surviving a map or terrain change | Lists are bound to (tables address, map size, height bits of every tile) and compared again after any wholesale word replacement, table swap or height-bit write |
+| Sprite keys surviving snapshot replacement | `CpuMem::words_mut` (so also `restore`) renews a memory generation; per-unit entries are dropped when it changes. `CpuMem::buf` is now private, so words cannot be replaced without it |
+| `with_geometry` keeping an old contour index | `with_geometry` clears it; `Assets::tables` attaches it only while it still matches `geometry` and `units` |
+| Bench clock and checks | Clock and counters are read after threads are ready and before they are released. Micro checks every golden seed (hash and frame count) and exits non-zero. Both gate scripts, `cycles_delta.sh` and `ab_exact.sh` fail on any failure or checksum difference |
+| C++ ran the scripted policy | `openbw_bench --mode replay-cmds` replays the same `.cmds` files and checks the golden final record |
+
+The one remaining bypass is raw `Mem::wr` on `GameState::mem`, which sits below the caches; the sim never uses it.
+`Tab::at` (static tables, `tables.rs`) still uses `get_unchecked` behind a `debug_assert!`. It was outside the three
+findings and is **not fixed**.
+
+`cache_tests::replaced_words_never_hit_stale_caches` replaces words (next frame, another game, all fog lit, running
+countdowns, other terrain; with and without `restore`; terrain edited in place) and compares the whole memory with a
+fresh `GameState` after 1 and 230 frames. Removing the sprite-key reset, the dormant reset or the vision revalidation
+each makes it fail.
+
+### Cost of soundness (not zero)
+
+Record slots come from state words, so no unchecked accessor can be justified by an invariant. Measured against a
+throwaway build with the old unchecked accessors and the same skips (TvT 3 games, mvz 200, 5 interleaved rounds):
+
+| variant | TvT kinstr | TvT kcyc min / median | mvz kinstr | mvz kcyc min / median |
+|---|---|---|---|---|
+| unchecked (unsound, reference only) | 227.9 | 84.6 / 107 | 181.6 | 67.4 / 70.2 |
+| **mask every address (shipped)** | 263.9 | 91.7 / 108 | 212.6 | 78.8 / 82.8 |
+| mask the record base only | 233.1 | 94.4 / 102 | 189.4 | 72.5 / 82.3 |
+| bounds check and panic | 320.2 | 108 / 127 | 265.8 | 90.1 / 95.7 |
+
+So the shipped fix costs about 16% more instructions, 1–8% more TvT cycles and about 17% more mvz cycles. Masking
+only the record base saves instructions but not clearly cycles, and it breaks the wrap rule at the edges.
+
+### New skips
+
+1. **Fog dirty tracking per 16-tile row strip**, replacing the global epoch. The sprite key holds the pixel window
+   that selects the same footprint tiles instead of the exact position. Hit rate (`update_unit_sprite`):
+
+   | | TvT | TvZ | mvz | wraith_muta |
+   |---|---|---|---|---|
+   | strips, exact position in the key | 86.8% | 87.4% | 94.7% | 95.7% |
+   | strips, footprint window (shipped) | 96.9% | 97.1% | 97.5% | 98.4% |
+
+   The window refinement showed no measurable instruction gain; the skip as a whole does (below).
+2. **Dormant units** (`skip::tick_dormant`): a neutral or idle unit whose other timers are all at rest only moves
+   `main_order_timer`, `cycle_counter` and `order_process_timer`. Any typed write to the unit wakes it. This covers
+   55% (TvZ) to 75% (micro) of unit updates, about 110–125 per frame. No RNG path is skipped.
+
+Ablation, kinstr per frame with the skip removed from s9:
+
+| removed | TvT | TvZ | mvz |
+|---|---|---|---|
+| nothing (s9) | 265.4 | 315.3 | 213.9 |
+| sprite skip | 272.5 (+2.7%) | 322.9 (+2.4%) | 220.0 (+2.8%) |
+| dormant units | 282.0 (+6.3%) | 327.9 (+4.0%) | 228.0 (+6.6%) |
+
+### Parity (s9)
+
+`bench/parity_all.sh`: 35/35. `bench/gate_gpupath.sh` passes for the default and the `gpu_path` build.
+`cargo test --release --workspace` passes.
+
+### Against C++ on identical work
+
+The machine was shared (GPU budget 100%, load average 8–23). Cycles for one binary moved by up to 2x between rounds,
+so only paired medians are given, with the range. Instructions are stable to about 1–2%.
+
+1 core, `bench/cycles_delta.sh`, 6 rounds (`bench/results/cycles_s9.log`, `cycles_s9_calm.log`):
+
+| scenario | C++ kinstr | s7 kinstr | s9 kinstr | s7 speedup vs C++ | s9 speedup vs C++ (range) | s9 / s7 cycles |
+|---|---|---|---|---|---|---|
+| TvT | 244 | 237 | 266 | 1.07x | **1.10x** (0.93–2.41) | 0.98 |
+| TvZ | 282 | 266 | 302 | 1.21x | **1.10x** (1.07–1.35) | 1.01 |
+| wraith_muta | 147 | 151 | 174 | 1.20x | **1.13x** (0.89–1.77) | 0.95 |
+| mvz | 189 | 189 | 214 | 1.17x | **1.07x** (0.86–1.18) | 0.95 |
+
+10 threads, `bench/ab_exact.sh`, 8 interleaved rounds (`bench/results/ab_exact_s9.log`, `ab_exact_s9_r2.log`),
+median of per-round ratios:
+
+| scenario | s9 fps vs C++ (range) | s9 fps vs s7 |
+|---|---|---|
+| TvT | **1.20x** (0.71–2.18) | 1.02x |
+| TvZ | **1.18x** (0.75–1.47) | 0.98x |
+| wraith_muta | **0.97x** (0.62–1.38) | 0.80x |
+| mvz | **1.13x** (0.60–2.04) | 1.07x |
+
+These ranges are too wide to resolve differences under about 20%. wraith_muta at 10 threads reads 0.80x of s7 while
+its 1-core cycles read slightly better than s7 and its instructions are 15% higher, so treat it as unresolved, possibly
+a real regression. A clean exclusive run is still owed.
+
+C++ scripted-policy overhead (`--mode scale` against `--mode replay-cmds`, same games): **+1.1% instructions on TvT
+and +1.8% on TvZ** (245.6 vs 242.9, 293.1 vs 287.9 kinstr per frame). It was small. The larger pass-1 TvZ per-frame
+figures (C++ 341.5, s7 313.8 kinstr) do not reproduce: the same s7 binary now measures 266. Pass-1 ratios below
+should not be relied on.
+
+`-C target-cpu=apple-m4` for bw-sim (C++ is built with `-mcpu=apple-m4`) made no measurable difference.
+
+### What 1.5x would need (not measured)
+
+The two skips removed 6–9% of instructions, close to the ceiling in `docs/exact_skip_design.md`. The rest is movers.
+Candidates, none tried: PGO (on both engines, to stay fair), cheaper short-path search (`add_local_units`,
+`generate_neighbors`), and fewer field accesses in the hottest movement loops, which also shrinks the masking cost.
+
+---
+
+# Pass 1 (historical)
+
 - **Before** is `452e28d` (16 CGUs, skips off).
 - **After** is `12b6b26`.
+- Its C++ full-game runs included the scripted policy, and its accessors were unsound. See pass 2.
 
 ## Parity
 

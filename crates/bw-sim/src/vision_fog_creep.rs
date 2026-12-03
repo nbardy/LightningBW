@@ -692,10 +692,6 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
                 let ti = base.wrapping_add(cur.relative_tile_index as u32);
                 let old_vis = g.get_at(map::tile_visible, 0u32, ti);
                 let vis = old_vis & vmask8;
-                #[cfg(feature = "skip")]
-                if vis != old_vis {
-                    g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-                }
                 let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
                 g.set_at(map::tile_visible, 0u32, ti, vis);
                 g.set_at(map::tile_explored, 0u32, ti, exp);
@@ -715,10 +711,6 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
                     let ti = base.wrapping_add(cur.relative_tile_index as u32);
                     let old_vis = g.get_at(map::tile_visible, 0u32, ti);
                     let vis = old_vis & vmask8;
-                    #[cfg(feature = "skip")]
-                    if vis != old_vis {
-                        g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-                    }
                     let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
                     g.set_at(map::tile_visible, 0u32, ti, vis);
                     g.set_at(map::tile_explored, 0u32, ti, exp);
@@ -744,10 +736,6 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
             let ti = base.wrapping_add(cur.relative_tile_index as u32);
             let old_vis = g.get_at(map::tile_visible, 0u32, ti);
             let vis = old_vis & vmask8;
-            #[cfg(feature = "skip")]
-            if vis != old_vis {
-                g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-            }
             let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
             g.set_at(map::tile_visible, 0u32, ti, vis);
             g.set_at(map::tile_explored, 0u32, ti, exp);
@@ -755,7 +743,7 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
     }
 }
 
-/// `skip`: `reveal_sight_at` from a per-game cache of the tiles it touches. Exact: the propagation never depends on
+/// `skip`: `reveal_sight_at` from a cache of the tiles it touches. Exact: the propagation never depends on
 /// the fog. A written node stores `flags << 16 | explored << 8 | visible` with both fog bytes already ANDed with
 /// `!reveal_to`, so under `required_tile_mask = height_mask << 16 | reveal_to << 8 | reveal_to` only the static
 /// height bits of `tile_flags` survive (play changes only occupied / creep bits); an unwritten node holds 0xff,
@@ -767,6 +755,8 @@ fn reveal_sight_cached<M: Mem>(
     g: &mut GameState<'_, M>, node: &dyn Fn(u32) -> MaskNode, sight_vals: crate::tables::SightRow, tile_x: u32, tile_y: u32, base: u32, w: u32,
     h: u32, range: u32, height_mask: u32, vm8: u32, required_tile_mask: u32, in_air: bool, vmask8: u8,
 ) {
+    // the lists are valid for one (tables, map size, terrain height plane): `sync_vision` drops them otherwise
+    crate::skip::sync_vision(g, w, h);
     let key = (tile_x, tile_y, range | (in_air as u32) << 16 | (height_mask >> 8) << 17 | ((vm8 != 0) as u32) << 24);
     let (start, len) = match g.skip.vision.get(&key) {
         Some(&v) => v,
@@ -830,9 +820,6 @@ fn reveal_sight_cached<M: Mem>(
         let ti = g.skip.vision_tiles[k] as u32;
         let old_vis = g.get_at(map::tile_visible, 0u32, ti);
         let vis = old_vis & vmask8;
-        if vis != old_vis {
-            g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-        }
         let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
         g.set_at(map::tile_visible, 0u32, ti, vis);
         g.set_at(map::tile_explored, 0u32, ti, exp);

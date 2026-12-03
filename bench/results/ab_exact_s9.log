@@ -1,0 +1,192 @@
+## round 1 config tt T=10
+### STATUS 18:16:52 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tt --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tt threads=10 games=10 frames=144000 wall_sec=1.6343 agg_fps=88112.6 fps_per_thread=8811.3 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:17:52 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s7 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.9893 agg_fps=72388.1 fps_per_thread=7238.8 games_per_sec=5.0 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:17:56 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=2.3157 agg_fps=62185.1 fps_per_thread=6218.5 games_per_sec=4.3 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:18:00 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=3.1635 agg_fps=45518.6 fps_per_thread=4551.9 games_per_sec=3.2 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## round 1 config tz T=10
+### STATUS 18:18:06 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tz --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tz threads=10 games=10 frames=140992 wall_sec=3.4871 agg_fps=40432.4 fps_per_thread=4043.2 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:18:12 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s7 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.5656 agg_fps=54955.0 fps_per_thread=5495.5 games_per_sec=3.9 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:18:16 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.3646 agg_fps=59625.4 fps_per_thread=5962.5 games_per_sec=4.2 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:18:20 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.5374 agg_fps=55565.2 fps_per_thread=5556.5 games_per_sec=3.9 combined_checksum=00b7067079464bc1 golden_final=10/10
+## round 1 config wraith_muta T=10
+### STATUS 18:18:25 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario wraith_muta --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=466548 wall_sec=3.3495 agg_fps=139289.5 fps_per_thread=13929.0 games_per_sec=298.6 avg_frames_per_game=466.5 combined_checksum=a3f2261c394f63ba game0_checksum=71b8e95cad0c3661
+## bin target/ab/bwctl_s7
+### STATUS 18:18:31 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s7 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=3.8962 agg_fps=119744.0 fps_per_thread=11974.4 games_per_sec=256.7 combined_checksum=a3f2261c394f63ba
+## bin target/ab/bwctl_s9
+### STATUS 18:18:37 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=4.0757 agg_fps=114471.2 fps_per_thread=11447.1 games_per_sec=245.4 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:18:43 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=4.4901 agg_fps=103906.3 fps_per_thread=10390.6 games_per_sec=222.7 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## round 1 config mvz T=10
+### STATUS 18:18:49 budget cpu 15%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario mvz --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=157015 wall_sec=0.7251 agg_fps=216529.3 fps_per_thread=21652.9 games_per_sec=1379.0 avg_frames_per_game=157.0 combined_checksum=eee8b45782544fd8 game0_checksum=b47a264cec7c3152
+## bin target/ab/bwctl_s7
+### STATUS 18:19:25 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s7 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.5671 agg_fps=276871.4 fps_per_thread=27687.1 games_per_sec=1763.3 combined_checksum=eee8b45782544fd8
+## bin target/ab/bwctl_s9
+### STATUS 18:19:27 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.5046 agg_fps=311145.4 fps_per_thread=31114.5 games_per_sec=1981.6 combined_checksum=eee8b45782544fd8 golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:19:29 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.6239 agg_fps=251678.6 fps_per_thread=25167.9 games_per_sec=1602.9 combined_checksum=eee8b45782544fd8 golden_final=64/64
+## round 2 config tt T=10
+### STATUS 18:19:31 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tt --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tt threads=10 games=10 frames=144000 wall_sec=1.2205 agg_fps=117981.9 fps_per_thread=11798.2 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:19:34 budget cpu 5%/100% | gpu 50%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s7 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.4483 agg_fps=99429.9 fps_per_thread=9943.0 games_per_sec=6.9 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:33:29 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.5579 agg_fps=92432.8 fps_per_thread=9243.3 games_per_sec=6.4 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:33:32 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.1842 agg_fps=121600.3 fps_per_thread=12160.0 games_per_sec=8.4 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## round 2 config tz T=10
+### STATUS 18:33:35 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tz --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tz threads=10 games=10 frames=140992 wall_sec=1.9150 agg_fps=73625.0 fps_per_thread=7362.5 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:33:39 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s7 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=1.3168 agg_fps=107070.1 fps_per_thread=10707.0 games_per_sec=7.6 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:33:42 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.0732 agg_fps=68005.8 fps_per_thread=6800.6 games_per_sec=4.8 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:33:46 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.4886 agg_fps=56654.4 fps_per_thread=5665.4 games_per_sec=4.0 combined_checksum=00b7067079464bc1 golden_final=10/10
+## round 2 config wraith_muta T=10
+### STATUS 18:33:50 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario wraith_muta --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=466548 wall_sec=5.4475 agg_fps=85644.8 fps_per_thread=8564.5 games_per_sec=183.6 avg_frames_per_game=466.5 combined_checksum=a3f2261c394f63ba game0_checksum=71b8e95cad0c3661
+## bin target/ab/bwctl_s7
+### STATUS 18:33:58 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s7 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=2.7862 agg_fps=167447.0 fps_per_thread=16744.7 games_per_sec=358.9 combined_checksum=a3f2261c394f63ba
+## bin target/ab/bwctl_s9
+### STATUS 18:34:03 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=5.5261 agg_fps=84426.4 fps_per_thread=8442.6 games_per_sec=181.0 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:34:10 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=4.2609 agg_fps=109495.2 fps_per_thread=10949.5 games_per_sec=234.7 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## round 2 config mvz T=10
+### STATUS 18:34:17 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario mvz --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=157015 wall_sec=0.8657 agg_fps=181369.2 fps_per_thread=18136.9 games_per_sec=1155.1 avg_frames_per_game=157.0 combined_checksum=eee8b45782544fd8 game0_checksum=b47a264cec7c3152
+## bin target/ab/bwctl_s7
+### STATUS 18:34:19 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s7 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=1.7545 agg_fps=89491.5 fps_per_thread=8949.2 games_per_sec=570.0 combined_checksum=eee8b45782544fd8
+## bin target/ab/bwctl_s9
+### STATUS 18:34:23 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=1.4430 agg_fps=108810.7 fps_per_thread=10881.1 games_per_sec=693.0 combined_checksum=eee8b45782544fd8 golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:34:26 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.9387 agg_fps=167273.3 fps_per_thread=16727.3 games_per_sec=1065.3 combined_checksum=eee8b45782544fd8 golden_final=64/64
+## round 3 config tt T=10
+### STATUS 18:34:29 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tt --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tt threads=10 games=10 frames=144000 wall_sec=1.9582 agg_fps=73535.1 fps_per_thread=7353.5 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:34:33 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s7 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.5905 agg_fps=90534.8 fps_per_thread=9053.5 games_per_sec=6.3 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:34:36 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.6356 agg_fps=88039.2 fps_per_thread=8803.9 games_per_sec=6.1 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:34:40 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tt T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tt --threads 10 --games 1
+RESULT engine=bw-sim scenario=tt threads=10 games=10 frames=144000 wall_sec=1.3234 agg_fps=108811.4 fps_per_thread=10881.1 games_per_sec=7.6 combined_checksum=5d7571fb0ff5ea2f golden_final=10/10
+## round 3 config tz T=10
+### STATUS 18:34:43 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode replay-cmds --races tz --threads 10 --games 1
+RESULT mode=replay-cmds scenario=tz threads=10 games=10 frames=140992 wall_sec=3.3721 agg_fps=41811.6 fps_per_thread=4181.2 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s7
+### STATUS 18:34:48 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s7 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.7616 agg_fps=51054.1 fps_per_thread=5105.4 games_per_sec=3.6 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9
+### STATUS 18:34:53 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.4900 agg_fps=56623.9 fps_per_thread=5662.4 games_per_sec=4.0 combined_checksum=00b7067079464bc1 golden_final=10/10
+## bin target/ab/bwctl_s9m4
+### STATUS 18:34:57 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B tz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario tz --threads 10 --games 1
+RESULT engine=bw-sim scenario=tz threads=10 games=10 frames=140992 wall_sec=2.0634 agg_fps=68329.0 fps_per_thread=6832.9 games_per_sec=4.8 combined_checksum=00b7067079464bc1 golden_final=10/10
+## round 3 config wraith_muta T=10
+### STATUS 18:35:01 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario wraith_muta --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=466548 wall_sec=3.6261 agg_fps=128662.7 fps_per_thread=12866.3 games_per_sec=275.8 avg_frames_per_game=466.5 combined_checksum=a3f2261c394f63ba game0_checksum=71b8e95cad0c3661
+## bin target/ab/bwctl_s7
+### STATUS 18:35:07 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s7 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=3.1875 agg_fps=146366.3 fps_per_thread=14636.6 games_per_sec=313.7 combined_checksum=a3f2261c394f63ba
+## bin target/ab/bwctl_s9
+### STATUS 18:35:12 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=3.6351 agg_fps=128345.3 fps_per_thread=12834.5 games_per_sec=275.1 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:35:17 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B wraith_muta T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario wraith_muta --threads 10 --games 1000
+RESULT engine=bw-sim scenario=wraith_muta threads=10 games=1000 frames=466548 wall_sec=4.1438 agg_fps=112590.1 fps_per_thread=11259.0 games_per_sec=241.3 combined_checksum=a3f2261c394f63ba golden_final=64/64
+## round 3 config mvz T=10
+### STATUS 18:35:24 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/cpp/openbw_bench --data data/bw --map data/maps/(2)Destination.scx --mode micro --scenario mvz --threads 10 --games 1000
+RESULT mode=micro threads=10 games=1000 frames=157015 wall_sec=1.7197 agg_fps=91304.8 fps_per_thread=9130.5 games_per_sec=581.5 avg_frames_per_game=157.0 combined_checksum=eee8b45782544fd8 game0_checksum=b47a264cec7c3152
+## bin target/ab/bwctl_s7
+### STATUS 18:35:27 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s7 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=1.3679 agg_fps=114789.0 fps_per_thread=11478.9 games_per_sec=731.1 combined_checksum=eee8b45782544fd8
+## bin target/ab/bwctl_s9
+### STATUS 18:35:30 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.8446 agg_fps=185915.3 fps_per_thread=18591.5 games_per_sec=1184.1 combined_checksum=eee8b45782544fd8 golden_final=64/64
+## bin target/ab/bwctl_s9m4
+### STATUS 18:35:33 budget cpu 10%/100% | gpu 100%/100%
+### RUN /Users/nicholasbardy/.local/bin/agent-build --sim --cpu-cores 8 --max-wait 60 --max-minutes 20 bw-exact-turbo A/B mvz T=10 -- target/ab/bwctl_s9m4 bench-exact --scenario mvz --threads 10 --games 1000
+RESULT engine=bw-sim scenario=mvz threads=10 games=1000 frames=157015 wall_sec=0.9257 agg_fps=169621.8 fps_per_thread=16962.2 games_per_sec=1080.3 combined_checksum=eee8b45782544fd8 golden_final=64/64

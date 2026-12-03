@@ -29,7 +29,7 @@ pub struct Init {
 
 pub fn initial(t: &bw_sim::tables::Tables<'_>, l: &micro::Loaded) -> Vec<Init> {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(&l.snap);
+    g.mem.words_mut().copy_from_slice(&l.snap);
     let mut v: Vec<(u32, Init)> = Vec::new();
     for (p, &slot) in l.slot.iter().enumerate() {
         let mut u = g.list_front(list(player::units, slot as u32));
@@ -251,7 +251,7 @@ fn exact_timing(a: &Assets, t: &bw_sim::tables::Tables<'_>, attacker: u16, dummy
         Ok(())
     })?;
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(&l.snap);
+    g.mem.words_mut().copy_from_slice(&l.snap);
     g.set0(game::lcg_rand_state, 1u32);
     let list_of = |g: &GameState<'_, CpuMem>, p: i32| g.list_front(list(player::units, p as u32));
     let (ua, ud) = (list_of(&g, l.slot[0]), list_of(&g, l.slot[1]));
@@ -818,7 +818,7 @@ pub fn auto_events(dir: &std::path::PathBuf, map: &std::path::PathBuf, scenario:
     for seed in 1..=seeds {
         // ---- exact
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&l.snap);
+        g.mem.words_mut().copy_from_slice(&l.snap);
         g.sc = bw_sim::game::Scratch::default();
         g.set0(game::lcg_rand_state, seed);
         for p in 0..2usize {
@@ -1003,7 +1003,7 @@ pub fn geom(dir: &std::path::PathBuf, map: &std::path::PathBuf, scenario: &str) 
     let types = scenario_types(scenario);
     let lt = lite_tables::build(&assets.data, &assets.units, &types)?;
     let mut g = GameState::new(CpuMem::new(), &t);
-    g.mem.buf.copy_from_slice(&l.snap);
+    g.mem.words_mut().copy_from_slice(&l.snap);
     g.sc = bw_sim::game::Scratch::default();
     g.set0(game::lcg_rand_state, 1u32);
     let (mut n, mut bad, mut maxd) = (0, 0, 0);
@@ -1085,7 +1085,7 @@ pub fn dmg_audit(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32)
     for seed in 1..=seeds {
         let _ = dmglog::take();
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&l.snap);
+        g.mem.words_mut().copy_from_slice(&l.snap);
         g.sc = bw_sim::game::Scratch::default();
         g.set0(game::lcg_rand_state, seed);
         for p in 0..2usize {

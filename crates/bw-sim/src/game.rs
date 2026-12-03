@@ -47,15 +47,12 @@ pub const fn list(f: Fld<u16>, slot: u32) -> List {
 
 #[cfg(feature = "std")]
 impl<'t> GameState<'t, CpuMem> {
-    /// Start a new game on this map from a post-load snapshot with `seed` (bench.cpp `Slot::reset`). Keeps the
-    /// skip caches that depend only on the map (vision tile lists) and drops the per-game ones, so a reused
-    /// `GameState` replays exactly like a fresh one.
+    /// Replace the game with `snap` and reseed it (bench.cpp `Slot::reset`). A reused `GameState` then replays
+    /// exactly like a fresh one: `words_mut` renews the memory generation, so the skip caches revalidate.
     pub fn restore(&mut self, snap: &[u32], seed: u32) {
-        self.mem.buf.copy_from_slice(snap);
+        self.mem.words_mut().copy_from_slice(snap);
         self.sc = Scratch::default();
         self.set0(game::lcg_rand_state, seed);
-        #[cfg(feature = "skip")]
-        self.skip.new_game();
     }
 }
 
@@ -84,7 +81,10 @@ impl<'t, M: Mem> GameState<'t, M> {
     }
     #[inline(always)]
     pub fn set<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, v: T) {
-        self.mem.wr2(Self::rec(f, slot.into()), f.off, v.to_w())
+        let slot = slot.into();
+        #[cfg(feature = "skip")]
+        self.skip.unit_written(f.base, slot);
+        self.mem.wr2(Self::rec(f, slot), f.off, v.to_w())
     }
     /// Element `i` of an array field (packed `32 / T::BITS` per word).
     #[inline(always)]
@@ -98,7 +98,13 @@ impl<'t, M: Mem> GameState<'t, M> {
     }
     #[inline(always)]
     pub fn set_at<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, i: u32, v: T) {
-        let r = Self::rec(f, slot.into());
+        let slot = slot.into();
+        #[cfg(feature = "skip")]
+        {
+            self.skip.unit_written(f.base, slot);
+            crate::skip::tile_written(self, f.base, f.off, i, v.to_w());
+        }
+        let r = Self::rec(f, slot);
         if T::BITS == 32 {
             self.mem.wr2(r, f.off.wrapping_add(i), v.to_w())
         } else {
@@ -139,6 +145,8 @@ impl<'t, M: Mem> GameState<'t, M> {
             word |= (v.to_w() & if T::BITS == 32 { u32::MAX } else { (1u32 << T::BITS) - 1 }) << (k * T::BITS);
             k += 1;
         }
+        #[cfg(feature = "skip")]
+        self.skip.filled(f.base, f.off, slot.into());
         let full = n / per;
         let base = Self::rec(f, slot.into());
         let mut i = 0;

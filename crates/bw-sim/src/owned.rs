@@ -127,7 +127,8 @@ impl Assets {
     #[cfg(not(feature = "blob_tables"))]
     pub fn tables(&self) -> Tables<'_> {
         let d = &self.data;
-        Tables {
+        #[allow(unused_mut)]
+        let mut t = Tables {
             units: Tab::new(&self.units),
             weapons: Tab::new(&d.weapons),
             upgrades: Tab::new(&d.upgrades),
@@ -176,10 +177,15 @@ impl Assets {
                 player_race: &self.player_race,
                 player_force: &self.player_force,
                 #[cfg(feature = "skip")]
-                contour_index: Some(&self.contour_index),
+                contour_index: None,
             }
             .with_geometry(&self.geometry),
+        };
+        #[cfg(feature = "skip")]
+        {
+            t.map.contour_index = self.contour_index();
         }
+        t
     }
 
     /// Blob-backed tables (`blob_tables`): the same decoding the GPU runs, on the CPU.
@@ -197,9 +203,15 @@ impl Assets {
         t.map.player_force = &self.player_force;
         #[cfg(feature = "skip")]
         {
-            t.map.contour_index = Some(&self.contour_index);
+            t.map.contour_index = self.contour_index();
         }
         t
+    }
+
+    /// The contour buckets, only while they still describe `geometry` and `units` (both are `pub`).
+    #[cfg(feature = "skip")]
+    fn contour_index(&self) -> Option<&crate::pathfinding::ContourIndex> {
+        self.contour_index.built_for(&self.geometry.contours, &self.units).then_some(&self.contour_index)
     }
 
     /// All static tables as one `u32` blob in `tab::*` order (header: base word + element count per table, then the

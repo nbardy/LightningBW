@@ -34,7 +34,8 @@ static double secs(Clock::time_point a, Clock::time_point b) { return std::chron
 // ------------------------------------------------------------------ config
 struct Cfg {
 	std::string data = "data/bw", map = "";
-	std::string mode = "single";           // single | scale | snap | mem
+	std::string mode = "single";           // single | scale | replay-cmds | snap | mem
+	std::string parity = "data/parity";    // replay-cmds: directory of <races>_<seed>.{cmds,bin}
 	std::string races = "tz";              // one letter per player slot: t z p(not scripted)
 	int frames = 14400;             // 10 game minutes
 	int K = 8;                             // policy period in frames
@@ -672,6 +673,89 @@ static int mode_scale(const Cfg& cfg, const global_state* g) {
 	return 0;
 }
 
+// replay-cmds: `--mode scale` without the policy. Game i feeds the commands recorded by `--mode record` for seed
+// seed+i (<parity>/<races>_<seed+i>.cmds) through the same action calls at the same frame and order, steps to END and
+// compares the final 12-word golden record. This is exactly the work of `bwctl bench-exact` on a full game.
+struct Cmd { int frame, owner; char op; std::vector<int> a; };
+struct Recording { std::vector<Cmd> cmds; int end = -1; std::vector<uint32_t> last; };
+
+static Recording read_recording(const std::string& prefix) {
+	Recording r;
+	std::ifstream f(prefix + ".cmds");
+	if (!f) error("cannot open %s.cmds", prefix);
+	std::string tok;
+	while (f >> tok) {
+		if (tok == "END") { f >> r.end; continue; }
+		Cmd c; c.frame = atoi(tok.c_str()); std::string op; f >> c.owner >> op;
+		c.op = op.empty() ? 0 : op[0];
+		int n = c.op == 'S' ? -1 : c.op == 'T' || c.op == 'M' ? 1 : c.op == 'B' ? 4 : c.op == 'D' ? 5 : c.op == 'O' ? 6 : -2;
+		if (n == -2) error("%s.cmds: unknown op %s", prefix, op);
+		if (n == -1) { f >> n; if (!f || n < 0 || n > 12) error("%s.cmds: bad selection", prefix); }
+		c.a.resize(n);
+		for (int& v : c.a) f >> v;
+		if (!f) error("%s.cmds: truncated command", prefix);
+		r.cmds.push_back(std::move(c));
+	}
+	if (r.end < 0) error("%s.cmds: no END line", prefix);
+	auto d = read_file(prefix + ".bin");
+	if (d.size() != 8 + (size_t)(r.end + 1) * 48 || memcmp(d.data(), "BWT1", 4)) error("%s.bin: not the trace of this recording", prefix);
+	r.last.resize(12);
+	memcpy(r.last.data(), d.data() + 8 + (size_t)r.end * 48, 48);
+	return r;
+}
+
+static void apply_cmd(Bot& b, const Cmd& c) {
+	auto unit = [&](int i) -> unit_t* { return i < 0 ? nullptr : b.get_unit((size_t)i); };
+	auto type = [&](int i) -> const unit_type_t* { return i < 0 ? nullptr : b.get_unit_type((UnitTypes)i); };
+	const std::vector<int>& a = c.a;
+	switch (c.op) {
+	case 'S': { static_vector<unit_t*, 12> us; for (int i : a) us.push_back(unit(i)); b.action_select(c.owner, us); break; }
+	case 'T': b.action_train(c.owner, type(a[0])); break;
+	case 'B': b.action_build(c.owner, b.get_order_type((Orders)a[0]), type(a[1]), {(size_t)a[2], (size_t)a[3]}); break;
+	case 'D': b.action_default_order(c.owner, xy(a[0], a[1]), unit(a[2]), type(a[3]), a[4] != 0); break;
+	case 'O': b.action_order(c.owner, b.get_order_type((Orders)a[0]), xy(a[1], a[2]), unit(a[3]), type(a[4]), a[5] != 0); break;
+	case 'M': b.action_morph(c.owner, type(a[0])); break;
+	}
+}
+
+static int mode_replay_cmds(const Cfg& cfg, const global_state* g) {
+	const int T = cfg.threads, G = cfg.games * T;
+	std::vector<Recording> recs;
+	for (int i = 0; i < G; ++i) recs.push_back(read_recording(cfg.parity + "/" + cfg.races + "_" + std::to_string(cfg.seed + i)));
+	std::vector<int> frames(G, 0), match(G, 0);
+	std::vector<uint64_t> sums(G, 0);
+	std::atomic<int> ready{0}; std::atomic<bool> go{false};
+	std::vector<std::thread> th;
+	for (int t = 0; t < T; ++t) th.emplace_back([&, t] {
+		try {
+			Slot s(g, cfg); s.load();
+			++ready; while (!go.load()) std::this_thread::yield();
+			for (int i = t; i < G; i += T) {
+				const Recording& r = recs[i];
+				s.reset(cfg.seed + i);
+				Bot& b = *s.bot; state& st = *s.st;
+				size_t ci = 0; int f = 0;
+				for (; f < r.end; ++f) {
+					for (; ci < r.cmds.size() && r.cmds[ci].frame <= f; ++ci) if (r.cmds[ci].frame == f) apply_cmd(b, r.cmds[ci]);
+					b.next_frame();
+				}
+				Golden gold; uint32_t w[12]; gold.record(st, w);
+				Fnv h; for (uint32_t x : w) h.add(x);
+				frames[i] = f; sums[i] = h.h; match[i] = std::equal(w, w + 12, r.last.begin());
+			}
+		} catch (std::exception& e) { fprintf(stderr, "thread %d: %s\n", t, e.what()); exit(2); }
+	});
+	while (ready.load() < T) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	auto w0 = Clock::now(); go = true;
+	for (auto& x : th) x.join();
+	double wall = secs(w0, Clock::now());
+	double total = 0; int ok = 0; Fnv all;
+	for (int i = 0; i < G; ++i) { total += frames[i]; ok += match[i]; all.add(sums[i]); }
+	printf("RESULT mode=replay-cmds scenario=%s threads=%d games=%d frames=%.0f wall_sec=%.4f agg_fps=%.1f fps_per_thread=%.1f combined_checksum=%016llx golden_final=%d/%d\n",
+		cfg.races.c_str(), T, G, total, wall, total / wall, total / wall / T, (unsigned long long)all.h, ok, G);
+	return ok == G ? 0 : 3;
+}
+
 static int mode_snap(const Cfg& cfg, const global_state* g) {
 	Slot s(g, cfg);
 	auto t0 = Clock::now();
@@ -798,10 +882,11 @@ int main(int argc, char** argv) {
 		if (a == "--data") cfg.data = val(); else if (a == "--map") cfg.map = val(); else if (a == "--mode") cfg.mode = val();
 		else if (a == "--races") cfg.races = val(); else if (a == "--frames") cfg.frames = atoi(val().c_str()); else if (a == "--k") cfg.K = atoi(val().c_str());
 		else if (a == "--games") cfg.games = atoi(val().c_str()); else if (a == "--threads") cfg.threads = atoi(val().c_str());
+		else if (a == "--parity") cfg.parity = val();
 		else if (a == "--out") cfg.out = val(); else if (a == "--trace") cfg.trace = val(); else if (a == "--scenario") cfg.scenario = val();
 		else if (a == "--dump") { std::string v = val(); cfg.dump_a = atoi(v.c_str()); size_t c = v.find(':'); cfg.dump_b = c == std::string::npos ? cfg.dump_a : atoi(v.c_str() + c + 1); }
 		else if (a == "--seed") cfg.seed = (uint32_t)atoll(val().c_str()); else if (a == "--reps") cfg.reps = atoi(val().c_str());
-		else { fprintf(stderr, "usage: openbw_bench --data DIR --map FILE.scx [--mode single|scale|snap|mem] [--threads T] [--games N] [--frames F] [--k K] [--races tz] [--seed S] [--reps R]\n"); return 1; }
+		else { fprintf(stderr, "usage: openbw_bench --data DIR --map FILE.scx [--mode single|scale|replay-cmds|snap|mem] [--parity DIR] [--threads T] [--games N] [--frames F] [--k K] [--races tz] [--seed S] [--reps R]\n"); return 1; }
 	}
 	if (cfg.trace.empty()) cfg.trace = "data/golden/micro_" + cfg.scenario + ".bin";
 	cfg.log_checkpoints = cfg.mode == "single";
@@ -812,6 +897,7 @@ int main(int argc, char** argv) {
 		printf("global_load_sec=%.4f data=%s map=%s frames=%d K=%d races=%s\n", secs(t0, Clock::now()), cfg.data.c_str(), cfg.map.c_str(), cfg.frames, cfg.K, cfg.races.c_str());
 		if (cfg.mode == "single") return mode_single(cfg, g.get());
 		if (cfg.mode == "scale") return mode_scale(cfg, g.get());
+		if (cfg.mode == "replay-cmds") return mode_replay_cmds(cfg, g.get());
 		if (cfg.mode == "record") return mode_record(cfg, g.get());
 		if (cfg.mode == "dump-trg") return mode_dump_trg(cfg, g.get());
 		if (cfg.mode == "snap") return mode_snap(cfg, g.get());

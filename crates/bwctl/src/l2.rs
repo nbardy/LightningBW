@@ -191,7 +191,7 @@ pub fn sample(g: &GameState<'_, CpuMem>, p: i32) -> Sample {
 
 pub fn exact_policy(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], slot: i32, seed: u32, frames: i32, every: i32) -> Vec<Sample> {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(snap);
+    g.mem.words_mut().copy_from_slice(snap);
     g.sc = Scratch::default();
     g.set0(game::lcg_rand_state, seed);
     let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };
@@ -249,7 +249,7 @@ pub fn run(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32, walk:
     let me = slot[0];
     let dist = {
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         econ::dists(&econ::base_of(&g, me).1)
     };
     let lat = measure_latency(&assets, &t, &snap, me);
@@ -301,7 +301,7 @@ pub fn run(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32, walk:
 /// Returns (exact sample, lite sample) at `at + span`.
 pub fn inject_one(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32], slot: i32, seed: u32, at: i32, span: i32, bp: &BotParams) -> (Sample, Sample, Sample) {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(snap);
+    g.mem.words_mut().copy_from_slice(snap);
     g.sc = Scratch::default();
     g.set0(game::lcg_rand_state, seed);
     let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };
@@ -396,7 +396,7 @@ pub fn run_inject(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32
     let me = slot[0];
     let dist = {
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         econ::dists(&econ::base_of(&g, me).1)
     };
     let lat = measure_latency(&assets, &t, &snap, me);
@@ -431,7 +431,7 @@ pub fn run_latency(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u3
     type Lat = HashMap<u16, (Vec<i32>, Vec<i32>, usize, usize)>;
     let runs: Vec<Lat> = crate::lite::par(&seeds_v, |seed| {
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         g.sc = Scratch::default();
         g.set0(game::lcg_rand_state, seed);
         let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };
@@ -513,7 +513,7 @@ pub fn measure_latency(a: &Assets, t: &bw_sim::tables::Tables<'_>, snap: &[u32],
     type Rec = [(Vec<(usize, i32)>, Vec<(usize, i32)>); 2];
     let runs: Vec<Rec> = crate::lite::par(&seeds_v, |seed| {
         let mut g = GameState::new(CpuMem::new(), t);
-        g.mem.buf.copy_from_slice(snap);
+        g.mem.words_mut().copy_from_slice(snap);
         g.sc = Scratch::default();
         g.set0(game::lcg_rand_state, seed);
         let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };
@@ -590,7 +590,7 @@ pub fn run_audit(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32)
     // per seed: (frames blocked (free<2) in 5-9 min, frames total, mean builders (SCVs constructing), mean depots under construction, depots ordered, depots placed)
     let r: Vec<(f64, f64, f64, f64, usize, usize)> = crate::lite::par(&seeds_v, |seed| {
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         g.sc = Scratch::default();
         g.set0(game::lcg_rand_state, seed);
         let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };
@@ -643,7 +643,7 @@ pub fn run_audit(dir: &std::path::PathBuf, map: &std::path::PathBuf, seeds: u32)
     let lat = measure_latency(&assets, &t, &snap, me);
     let dist = {
         let mut g = GameState::new(CpuMem::new(), &t);
-        g.mem.buf.copy_from_slice(&snap);
+        g.mem.words_mut().copy_from_slice(&snap);
         econ::dists(&econ::base_of(&g, me).1)
     };
     let bp0 = bot_params(&assets, &dist, &lat);
@@ -677,7 +677,7 @@ pub fn queue_supply_probe(dir: &std::path::PathBuf, map: &std::path::PathBuf) ->
     let (snap, slot) = replay::load(&assets, &t, "tt")?;
     let me = slot[0];
     let mut g = GameState::new(CpuMem::new(), &t);
-    g.mem.buf.copy_from_slice(&snap);
+    g.mem.words_mut().copy_from_slice(&snap);
     g.sc = Scratch::default();
     g.set0(game::lcg_rand_state, 101u32);
     let mut b = Brain { last_build: -100000, events: Vec::new(), first_try: None };

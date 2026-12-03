@@ -236,6 +236,11 @@ impl<'a> MapView<'a> {
         self.maskdat = Tab::new(&g.maskdat);
         self.unit_air_strength = Tab::new(&g.unit_air_strength);
         self.unit_ground_strength = Tab::new(&g.unit_ground_strength);
+        // an index describes the contours it was built from; these are new ones
+        #[cfg(feature = "skip")]
+        {
+            self.contour_index = None;
+        }
         self
     }
 }

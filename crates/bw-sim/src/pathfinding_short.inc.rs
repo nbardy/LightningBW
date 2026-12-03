@@ -25,17 +25,25 @@ pub struct ContourIndex;
 pub struct ContourIndex {
     pub d: i32,
     pub buckets: [std::vec::Vec<std::vec::Vec<u32>>; 4],
+    /// the contours the buckets list
+    source: [std::vec::Vec<ContourRow>; 4],
 }
 #[cfg(feature = "skip")]
 impl ContourIndex {
     /// 256 px: a short-path window is at most 129 px wide, so it touches at most two buckets.
     pub const SHIFT: i32 = 8;
+    fn max_dim(units: &[crate::tables::UnitRow]) -> i32 {
+        units.iter().fold(0, |d, u| d.max(u.dim_left.abs()).max(u.dim_up.abs()).max(u.dim_right.abs()).max(u.dim_down.abs()))
+    }
+    /// Does this index still cover exactly `contours` and every unit dimension in `units`?
+    pub fn built_for(&self, contours: &[std::vec::Vec<ContourRow>; 4], units: &[crate::tables::UnitRow]) -> bool {
+        self.d >= Self::max_dim(units) && self.source.iter().zip(contours).all(|(a, b)| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.v == b.v && a.dir == b.dir && a.flags == b.flags)
+        })
+    }
     pub fn build(contours: &[std::vec::Vec<ContourRow>; 4], units: &[crate::tables::UnitRow]) -> Self {
-        let mut d = 0i32;
-        for u in units {
-            d = d.max(u.dim_left.abs()).max(u.dim_up.abs()).max(u.dim_right.abs()).max(u.dim_down.abs());
-        }
-        let mut ci = ContourIndex { d, buckets: Default::default() };
+        let d = Self::max_dim(units);
+        let mut ci = ContourIndex { d, buckets: Default::default(), source: contours.clone() };
         for (k, cs) in contours.iter().enumerate() {
             let b = &mut ci.buckets[k];
             for (i, c) in cs.iter().enumerate() {

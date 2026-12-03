@@ -4,6 +4,8 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 mod bench_exact;
+#[cfg(test)]
+mod cache_tests;
 mod econ;
 mod l2;
 mod lite;

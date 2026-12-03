@@ -54,10 +54,6 @@ pub fn process_frame<M: Mem>(g: &mut GameState<'_, M>) {
         // every 100 frames: fog reset (`v.visible = 0xff` for all tiles)
         let n = g.get0(game::map_tile_width) * g.get0(game::map_tile_height);
         g.fill(map::tile_visible, 0u32, n, 0xffu8);
-        #[cfg(feature = "skip")]
-        {
-            g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1);
-        }
     }
 
     update_units(g);
@@ -164,6 +160,8 @@ pub fn process_triggers<M: Mem>(g: &mut GameState<'_, M>) {
 
 /// bwgame.h:12879-12978
 pub fn update_units<M: Mem>(g: &mut GameState<'_, M>) {
+    #[cfg(feature = "skip")]
+    crate::skip::sync(g);
     let vis = list(game::visible_units, 0);
     let link = thingy::link;
 
@@ -334,9 +332,16 @@ pub fn update_unit<M: Mem>(g: &mut GameState<'_, M>, u: UnitId) {
     loop {
         chain[n] = cur;
         n += 1;
+        // skip: a dormant unit's three updates are its countdowns only (skip::tick_dormant)
+        #[cfg(feature = "skip")]
+        if crate::skip::tick_dormant(g, cur) {
+            break; // dormant units have no subunit
+        }
         prof!(g, Values, cur, st::update_unit_values(g, cur));
         prof!(g, Main, cur, oc::execute_main_order(g, cur));
         prof!(g, Second, cur, obp::execute_secondary_order(g, cur));
+        #[cfg(feature = "skip")]
+        crate::skip::classify(g, cur);
         let sub = g.get(unit::subunit, cur);
         let ut = g.get(unit::unit_type, cur);
         if sub == NIL || ut_turret(g, ut) {
