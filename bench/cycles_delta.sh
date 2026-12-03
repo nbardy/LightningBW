@@ -13,7 +13,7 @@ run() { # bin sc games -> "cycles instr frames"
   else
     out=$( { /usr/bin/time -l $b bench-exact --scenario $sc --threads 1 --games $g; } 2>&1)
   fi
-  echo "$(echo "$out" | awk '/cycles elapsed/{print $1}') $(echo "$out" | awk '/instructions retired/{print $1}') $(echo "$out" | grep -o 'frames=[0-9]*' | head -1 | cut -d= -f2)"
+  echo "$(echo "$out" | awk '/cycles elapsed/{print $1}') $(echo "$out" | awk '/instructions retired/{print $1}') $(echo "$out" | grep -o 'frames=[0-9]*' | tail -1 | cut -d= -f2)"
 }
 for c in $1; do
   sc=${c%%:*}; g=${c##*:}; shift_bins=("${@:2}")
