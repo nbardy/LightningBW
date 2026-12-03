@@ -18,7 +18,8 @@ All three share a data-driven 1.16.1 MPQ/CHK loader (`crates/bw-data`) and are c
 | Client | Execution | Scenario | Measured Speed (Apple M4) | vs. C++ OpenBW Baseline | Accuracy & Scope |
 |---|---|---|---|---|---|
 | **C++ OpenBW** *(reference)* | 10 CPU threads | Full TvT / Wraith-Muta / MvZ | `81.7k` / `134k` / `99.6k` gf/s | `1.0×` | Bit-exact 1.16.1 melee reference |
-| **`OpenBW++`** (`bw-sim`) | 10 CPU threads (Rust) | Full TvT / TvZ / MvZ (same cmds) | `1.20×` / `1.18×` / `1.13×` (`1.07–1.13×` 1C) | **1.1–1.2×** *(100% bit-exact)* | **100% bit-exact** to OpenBW (35/35 parity pass: 64/64 micro × 2, 33/33 full 14,400-frame games). Safe `CpuMem` (zero `unsafe`). |
+| **`OpenBW++`** (`bw-sim`) | 10 CPU threads (Rust) | Full TvT / TvZ / MvZ (same cmds) | `1.20×` / `1.18×` / `1.13×` (`1.07–1.13×` 1C) | **1.1–1.2×** *(100% bit-exact)* | **100% bit-exact** to OpenBW (35/35 golden parity + **18/18 active `PvP`/`PvT`/`PvZ`** across **234,250** frames). Safe `CpuMem` (zero `unsafe`). |
+| **`bw-env` / `bw-py`** | Multi-threaded Rust + PyO3 (`numpy`) | 4-game scripted Protoss (`frame_skip=8`) | **`42.8k`** gf/s *(through Python NumPy)* | Exact 1.16.1 RL env | Multi-threaded batched self-play env with 12-unit chunking, 2–6f FIFO latency, 3-race scripted bots, snapshots, CRN forks, `0/28,560 B` fog leak. |
 | **`BW-NearExact`** (`bw-lite`) | Native WGSL GPU (1 simdgroup = 1 game, `640 B` SRAM) | 12 Wraith vs 12 Muta / 12 Marine vs 12 Zergling | **`9.49M`** / **`5.52M`** gf/s *(contended)* | **~71×** / **~55×** *(contended)* | Real `.dat`/iscript timings, verbatim damage arithmetic, Jacobi ground collision, glaive bounces, counter-based RNG. **20/20 runs 512/512 CPU/GPU bit-exact**. *(L1 GPU micro + L2 CPU econ; full-map 2D L3 next.)* |
 | **`BW-Lightning-Micro`** (`bw-lightning`) | Native WGSL GPU (1 lane = 1 game, `0 B` SRAM, `dt=4`) | 12 Wraith vs 12 Muta / 12 Marine vs 12 Zergling | **`260M`** / **`61M`** equiv. gf/s *(contended)* | **1,940×** / **610×** *(contended)* | 2D individual unit combat with real `.dat` damage/armor/cooldowns/bounces; drops projectile flight, `iscript` locks, turning/accel, separation. **512/512 full-state CPU/GPU parity**. |
 | **`BW-Lightning-Macro`** (`bw-lightning`) | Native WGSL GPU (1 lane = 1 game, `0 B` SRAM, `dt=24`) | Full TvT melee (65,536 games) | **`414M`** equiv. gf/s (`330M` at `K=8`) *(contended)* | **5,060×** *(contended)* | Terran economy, buildings, upgrades, expansions, 15-node map region graph, 4 squads/player, Lanchester combat. **512/512 full-state CPU/GPU parity**. *(No Zerg/Protoss, pixel micro, or fog yet.)* |
@@ -63,7 +64,9 @@ To support end-to-end RL training across engines without lossy state translation
 | `crates/bw-lite` | **`BW-NearExact`** — calibrated GPU-native L1 combat (WGSL) + L2 economy |
 | `crates/bw-lightning` | **`BW-Lightning`** — 1-lane-per-game Macro & Micro GPU engines (WGSL) |
 | `crates/bw-core` | Canonical 2D `WorldSlab`, exact `bw-sim` projector, `DenseObs`/`CompactObs` ABI, and WGSL obs encoder |
-| `crates/bwctl` | CLI for parity checks, benchmarks, calibration, `abi-bench`, and `gpu-probe` |
+| `crates/bw-env` | Multi-threaded exact batched RL environment (`ActionPacket` bridge, 12-unit selection chunking, 2–6f FIFO latency, 3-race scripted bots, snapshots & CRN forks) |
+| `crates/bw-py` | PyO3 (`abi3-py3.12`) zero-copy NumPy Python bindings exposing `bw_py.BwBatchEnv` |
+| `crates/bwctl` | CLI for parity checks (`parity-protoss`), benchmarks, calibration, `abi-bench`, and `gpu-probe` |
 
 ---
 
@@ -94,13 +97,20 @@ cargo build --release -p bwctl
 # 4. Unified RL ABI & GPU Observation Encoder (CPU/GPU parity + fog leak test + M4 timing)
 ./target/release/bwctl abi-bench --batch 1024,4096 --reps 20
 
-# 5. GPU Cache & Workgroup SRAM Occupancy Probe
+# 5. Active Protoss Bit-Exact Parity (PvP / PvT / PvZ vs C++ OpenBW)
+./target/release/bwctl parity-protoss --seeds 6
+
+# 6. GPU Cache & Workgroup SRAM Occupancy Probe
 ./target/release/bwctl gpu-probe
+
+# 7. Python 3.12 Zero-Copy RL Bindings (crates/bw-py)
+uv run --with maturin maturin build --release -m crates/bw-py/Cargo.toml
 ```
 
 ---
 
 ## Architecture Docs & Benchmarks
+- [docs/bw_env_report.md](docs/bw_env_report.md) — `bw-env` & `bw-py` zero-copy Python ABI, 3-race scripted bots, and 18/18 active Protoss parity (234,250 frame records)
 - [docs/astra_architecture_review.md](docs/astra_architecture_review.md) — First-principles unified full-map 2D GPU engine specification & M4/H100/5090 roofline model
 - [docs/exact_cpu_turbo_report.md](docs/exact_cpu_turbo_report.md) — `OpenBW++` vs. C++ OpenBW apples-to-apples cycle & multi-thread benchmarks
 - [docs/wgsl_l1_v3_report.md](docs/wgsl_l1_v3_report.md) — `BW-NearExact` native WGSL v3 LUTs, audit fixes & corrected M4 `gpu-probe`
