@@ -1,30 +1,43 @@
-// BW-lite L1 as native WGSL: a bit-exact port of `bw_lite::{lane_act, lane_sep, lane_damage, lane_react}`
+// BW-lite L1 as native WGSL, v2: a bit-exact port of `bw_lite::{lane_act, lane_sep, lane_damage, lane_react}`
 // (crates/bw-lite/src/lib.rs). Template: the host replaces {{G}} (games per workgroup) and {{WG}} (= 32 * G).
+// Requires wgpu `SUBGROUP` + `SUBGROUP_BARRIER` and a subgroup size of 32 (Apple simdgroup); the kernel reports its
+// subgroup size in out word 6 and the host rejects anything but 32.
 //
-// SRAM layout. Every per-unit field lives in lane-private registers (`u_*`). Cross-lane reads in the four phases only
-// ever touch pixel positions (`x >> 8`), alive, owner, type, speed, heading and the transient `hsrc`, so the shared
-// (workgroup) state per lane is four u32 words:
-//   s_pos   start-of-frame (and end-of-frame) pixel position, x | y << 16 (signed 16-bit halves)
-//   s_apos  post-act pixel position (read by separation)
-//   s_meta  alive | owner << 1 | ty << 2 | hd << 5 | (hsrc + 1) << 13 | sp << 19
+// One game = one subgroup (32 lanes = 32 unit slots). Lanes of a game only ever talk to each other, so every
+// synchronisation is a `subgroupBarrier` and every game loops independently: no workgroup barrier, no stop flag.
+//
+// Subgroup-uniform masks (registers, one bit per lane, built by `subgroupBallot`):
+//   own1  owner == 1          (static: the init template is the same for every game and episode)
+//   flym  type is flying       (static)
+//   am    alive                (after every damage phase and every reset)
+//   evm   lane emitted a hit event this frame;  hm  lane is alive and was hit this frame (`hsrc >= 0`)
+// Every O(32) scan iterates only the set bits of the relevant mask, in ascending lane order (so first/last-wins
+// tie-breaks are unchanged); damage is skipped when evm == 0, retaliation when hm == 0, separation unless two ground
+// units are alive, and the end-of-episode test is two popcounts. `nearest_enemy` runs across lanes instead of over
+// candidates (`nearest_all`: each candidate lane scores itself, three subgroup reductions pick the winner).
+//
+// Workgroup memory per lane (5 words = 640 B per game):
+//   s_pos   start/end-of-frame pixel position, x | y << 16 (signed 16-bit halves)
+//   s_apos  post-act pixel position (separation input; written only when separation runs)
+//   s_meta  = the lane's u_f word: alive | owner << 1 | ty << 2 | hd << 5 | (hsrc + 1) << 13 | sp << 19
 //   s_ev    the lane's two hit events, 16 bits each: (tgt + 1) | w << 6 | stage << 7 | shooter ty << 9; 0 = none
-// = 512 B per game (+ 4 B per game done flag + 4 B per workgroup). The old rust-gpu kernel held two full `Unit`
-// arrays and `[[Ev; 2]; 32]` per game: 2 * 32 * 156 + 32 * 48 = 11,520 B.
+//   s_dim   static bounding box dl | du << 8 | dr << 16 | dd << 24 (written once; separation reads it instead of
+//           s_meta, so damage may rewrite s_meta without a barrier after separation)
 //
-// Barriers per frame: act -> B1 -> sep -> B2 (uniform stop load) -> damage -> B3 -> react. Phases never write an
-// array that another lane reads in the same phase: act reads s_pos/s_meta and writes s_apos/s_ev; sep reads
-// s_apos/s_meta and writes s_pos; damage reads s_ev and writes s_meta; react reads s_pos/s_meta and writes nothing
-// shared (auto is private).
+// Frame: act -> SB1 -> [sep] -> write s_pos, damage, write s_meta, ballots -> SB2 -> react.
+//   act    reads s_pos, s_meta, s_dim        writes s_apos, s_ev
+//   sep    reads s_apos, s_dim               (registers only)
+//   damage reads s_ev                        writes s_pos, s_meta (own slot; nobody reads them before SB2)
+//   react  reads s_pos, s_meta               writes nothing shared
 //
-// Game states: RUN; RESET (the next iteration loads the initial units: an idle iteration that writes the shared
-// state, the episode starts at frame 0 on the iteration after); FROZEN (full-episode mode, finished); OFF (padding).
+// Game states: RUN; RESET (the iteration loads the initial units; the episode starts at frame 0 on the next
+// iteration); FROZEN (full-episode mode, finished); OFF (padding).
 
 const G: u32 = {{G}}u;
 const N: u32 = 32u;
 const NONE: i32 = -1;
 const IMAX: i32 = 2147483647;
 
-const MODE_AMOVE: i32 = 0;
 const MODE_ATTACK: i32 = 1;
 const WK_NONE: i32 = 0;
 const WK_MELEE: i32 = 1;
@@ -39,17 +52,43 @@ const DT_IGNORE_ARMOR: i32 = 4;
 const ST_RUN: u32 = 0u;
 const ST_RESET: u32 = 1u;
 const ST_FROZEN: u32 = 2u;
-const ST_OFF: u32 = 3u;
 
 // persisted per-lane state words (K-step mode), field-major: state[f * lanes + game * 32 + j]
-const NS: u32 = 35u;
+const NS: u32 = 11u;
 // `bw_lite::Unit` (repr(C), 39 x i32) offsets in the init template
 const UNIT_WORDS: u32 = 39u;
 
-struct Weap { kind: i32, dmg: i32, dtype: i32, cooldown: i32, min_range: i32, max_range: i32, t_dmg: i32, t_dmg_span: i32, t_lock: i32, speed: i32, acc: i32, t_init: i32, fwd: i32, hits: i32, angle: i32 }
-struct Row { id: i32, hp: i32, shield: i32, has_shield: i32, armor: i32, size: i32, flying: i32, top: i32, acc: i32, turn: i32, mtype: i32, acq: i32, dl: i32, du: i32, dr: i32, dd: i32, w: array<Weap, 2> }
-// `bw_lite::Tables` followed by OpenBW's DIRECTION_TABLE (256 x [x, y]) and TAN_TABLE
-struct Tabs { rows: array<Row, 8>, dir: array<i32, 512>, tan: array<u32, 64> }
+// Tables in the uniform (constant) address space. Each `bw_lite::TypeRow` is padded by the host to 48 words =
+// 12 vec4: words 0..15 the scalars (dims dl, du, dr, dd = vec4 3), then weapon w at vec4 4 + 4 w (15 fields + pad).
+// dir: OpenBW DIRECTION_TABLE as (x[2i], y[2i], x[2i+1], y[2i+1]); tan: TAN_TABLE.
+struct Tabs { rows: array<vec4<i32>, 96>, dir: array<vec4<i32>, 128>, tan: array<vec4<u32>, 16> }
+const R_ARMOR: u32 = 4u;
+const R_SIZE: u32 = 5u;
+const R_HAS_SHIELD: u32 = 3u;
+const R_FLYING: u32 = 6u;
+const R_TOP: u32 = 7u;
+const R_ACC: u32 = 8u;
+const R_TURN: u32 = 9u;
+const R_MTYPE: u32 = 10u;
+const R_ACQ: u32 = 11u;
+// derived per-type values the host stores in the weapon pad words: top * walk_pct / 100, and the turn limit
+// (turn for walkers, turn * fly_turn8 / 8 otherwise)
+const R_WALK: u32 = 31u;
+const R_TURNL: u32 = 47u;
+const W_KIND: u32 = 0u;
+const W_DMG: u32 = 1u;
+const W_DTYPE: u32 = 2u;
+const W_CD: u32 = 3u;
+const W_MINR: u32 = 4u;
+const W_MAXR: u32 = 5u;
+const W_TDMG: u32 = 6u;
+const W_TSPAN: u32 = 7u;
+const W_TLOCK: u32 = 8u;
+const W_SPEED: u32 = 9u;
+const W_ACC: u32 = 10u;
+const W_TINIT: u32 = 11u;
+const W_FWD: u32 = 12u;
+const W_ANGLE: u32 = 14u;
 
 struct Params {
     n_games: u32, max_frames: i32, seed_base: u32, iters: u32,
@@ -59,55 +98,38 @@ struct Params {
     halt_range: i32, auto_latest: i32, hyst: i32, box_find: i32,
 }
 
-@group(0) @binding(0) var<storage, read> T: Tabs;
+@group(0) @binding(0) var<uniform> T: Tabs;
 @group(0) @binding(1) var<uniform> P: Params;
 @group(0) @binding(2) var<storage, read> init: array<i32>;
-@group(0) @binding(3) var<storage, read_write> state: array<i32>;
+@group(0) @binding(3) var<storage, read_write> state: array<u32>;
 // per game: frame, episode, game state, unused
 @group(0) @binding(4) var<storage, read_write> hdr: array<i32>;
-// per game: frames, survivors 0, survivors 1, survivor hp sum (fp8) of episode 0; episodes done; frames simulated
+// per game: frames, survivors 0, survivors 1, survivor hp sum (fp8) of episode 0; episodes done; frames simulated;
+// subgroup size
 @group(0) @binding(5) var<storage, read_write> outb: array<atomic<i32>>;
 
 var<workgroup> s_pos: array<u32, {{WG}}>;
 var<workgroup> s_apos: array<u32, {{WG}}>;
 var<workgroup> s_meta: array<u32, {{WG}}>;
 var<workgroup> s_ev: array<u32, {{WG}}>;
-var<workgroup> s_done: array<u32, G>;
-var<workgroup> s_stop: u32;
+var<workgroup> s_dim: array<u32, {{WG}}>;
 
-// ---- lane registers (one unit)
-var<private> gb: u32; // this game's base index in the shared arrays
-var<private> u_alive: i32;
-var<private> u_owner: i32;
-var<private> u_ty: i32;
-var<private> u_x: i32;
+// ---- lane registers (one unit), 11 persisted words. Ranges are checked on the host (`lite_wgsl::scenario`).
+var<private> u_x: i32;      // fp8 position
 var<private> u_y: i32;
-var<private> u_hp: i32;
-var<private> u_sh: i32;
-var<private> u_sp: i32;
-var<private> u_hd: i32;
-var<private> u_mode: i32;
-var<private> u_tgt: i32;
-var<private> u_auto: i32;
-var<private> u_gx: i32;
-var<private> u_gy: i32;
-var<private> u_nfire: i32;
-var<private> u_lock: i32;
-var<private> u_hdue: vec2<i32>;
-var<private> u_htgt: vec2<i32>;
-var<private> u_hst: vec2<i32>;
-var<private> u_hw: vec2<i32>;
-var<private> u_hprev: vec2<i32>;
-var<private> u_hsrc: i32;
-var<private> u_serial: i32;
-var<private> u_ptimer: i32;
-var<private> u_mtimer: i32;
-var<private> u_moving: i32;
-var<private> u_mx: i32;
-var<private> u_my: i32;
-var<private> u_rdir: i32;
-var<private> u_rcnt: i32;
-var<private> u_rinit: i32;
+var<private> u_f: u32;      // alive:1 @0 | owner:1 @1 | ty:3 @2 | hd:8 @5 | hsrc+1:6 @13 | sp:13 @19  (= s_meta)
+var<private> u_t: u32;      // tgt+1:6 @0 | auto+1:6 @6 | rdir:8 @12 | rcnt:3 @20 | rinit:1 @23 | mode:1 @24 | moving:1 @25
+var<private> u_hpsh: u32;   // hp:16 | sh:16 (fp8)
+var<private> u_fire: u32;   // nfire:i16 | lock:i16 (absolute frames)
+var<private> u_tim: u32;    // ptimer:i16 | mtimer:i16
+var<private> u_m: u32;      // move/face point mx:i16 | my:i16 (px), same packing as s_pos
+var<private> u_hdue: vec2<i32>; // pending hit due frames (-1 = free)
+var<private> u_hit: u32;    // per pending slot k, 16 bits at 16 k: tgt+1:6 | prev+1:6 @6 | stage:2 @12 | w:1 @14
+// ---- per-game constants / masks (subgroup-uniform)
+var<private> gb: u32;       // this game's base index in the shared arrays
+var<private> own1: u32;
+var<private> flym: u32;
+var<private> am: u32;
 
 // ---------------------------------------------------------------------------------------------------------------
 // packing
@@ -115,17 +137,59 @@ var<private> u_rinit: i32;
 fn pk(x: i32, y: i32) -> u32 { return (bitcast<u32>(x) & 0xFFFFu) | (bitcast<u32>(y) << 16u); }
 fn wx(w: u32) -> i32 { return bitcast<i32>(w << 16u) >> 16u; }
 fn wy(w: u32) -> i32 { return bitcast<i32>(w) >> 16u; }
-fn m_alive(m: u32) -> bool { return (m & 1u) != 0u; }
-fn m_owner(m: u32) -> i32 { return i32((m >> 1u) & 1u); }
 fn m_ty(m: u32) -> i32 { return i32((m >> 2u) & 7u); }
 fn m_hd(m: u32) -> i32 { return i32((m >> 5u) & 255u); }
 fn m_hsrc(m: u32) -> i32 { return i32((m >> 13u) & 63u) - 1; }
 fn m_sp(m: u32) -> i32 { return i32(m >> 19u); }
-fn own_meta() -> u32 {
-    return u32(u_alive != 0) | (u32(u_owner) << 1u) | (u32(u_ty) << 2u) | (u32(u_hd & 255) << 5u) | (u32(u_hsrc + 1) << 13u) | (u32(u_sp) << 19u);
-}
 fn px(v: i32) -> i32 { return v >> 8u; }
 fn own_pos() -> u32 { return pk(px(u_x), px(u_y)); }
+fn bit(m: u32, k: u32) -> bool { return ((m >> k) & 1u) != 0u; }
+fn lbit(k: i32) -> u32 { return select(0u, 1u << u32(k), k >= 0); }
+
+fn alive() -> bool { return (u_f & 1u) != 0u; }
+fn owner() -> u32 { return (u_f >> 1u) & 1u; }
+fn ty() -> i32 { return m_ty(u_f); }
+fn hd() -> i32 { return m_hd(u_f); }
+fn sp() -> i32 { return m_sp(u_f); }
+fn set_hd(v: i32) { u_f = insertBits(u_f, u32(v), 5u, 8u); }
+fn set_sp(v: i32) { u_f = insertBits(u_f, u32(v), 19u, 13u); }
+fn set_hsrc(v: i32) { u_f = insertBits(u_f, u32(v + 1), 13u, 6u); }
+
+fn tgt() -> i32 { return i32(u_t & 63u) - 1; }
+fn aut() -> i32 { return i32((u_t >> 6u) & 63u) - 1; }
+fn rdir() -> i32 { return i32((u_t >> 12u) & 255u); }
+fn rcnt() -> i32 { return i32((u_t >> 20u) & 7u); }
+fn rinit() -> bool { return bit(u_t, 23u); }
+fn mode() -> i32 { return i32((u_t >> 24u) & 1u); }
+fn moving() -> bool { return bit(u_t, 25u); }
+fn set_tgt(v: i32) { u_t = insertBits(u_t, u32(v + 1), 0u, 6u); }
+fn set_aut(v: i32) { u_t = insertBits(u_t, u32(v + 1), 6u, 6u); }
+fn set_rdir(v: i32) { u_t = insertBits(u_t, u32(v), 12u, 8u); }
+fn set_rcnt(v: i32) { u_t = insertBits(u_t, u32(v), 20u, 3u); }
+fn set_mode(v: i32) { u_t = insertBits(u_t, u32(v), 24u, 1u); }
+fn set_moving(v: bool) { u_t = insertBits(u_t, select(0u, 1u, v), 25u, 1u); }
+
+fn nfire() -> i32 { return wx(u_fire); }
+fn lock() -> i32 { return wy(u_fire); }
+fn ptimer() -> i32 { return wx(u_tim); }
+fn mtimer() -> i32 { return wy(u_tim); }
+fn set_ptimer(v: i32) { u_tim = insertBits(u_tim, bitcast<u32>(v), 0u, 16u); }
+fn set_mtimer(v: i32) { u_tim = insertBits(u_tim, bitcast<u32>(v), 16u, 16u); }
+
+// static template fields (identical for every game and episode), read on demand
+fn serial(j: u32) -> i32 { return init[j * UNIT_WORDS + 28u]; }
+
+// ---------------------------------------------------------------------------------------------------------------
+// tables
+
+fn rf(t: i32, f: u32) -> i32 { return T.rows[u32(t) * 12u + (f >> 2u)][f & 3u]; }
+fn wf(t: i32, w: i32, f: u32) -> i32 { return T.rows[u32(t) * 12u + 4u + u32(w) * 4u + (f >> 2u)][f & 3u]; }
+fn tdims(t: i32) -> vec4<i32> { return T.rows[u32(t) * 12u + 3u]; }
+fn ud(w: u32) -> vec4<i32> { return vec4<i32>((vec4<u32>(w, w >> 8u, w >> 16u, w >> 24u)) & vec4<u32>(255u)); }
+fn dirv(h: i32) -> vec2<i32> {
+    let v = T.dir[u32(h & 255) >> 1u];
+    return select(v.xy, v.zw, (h & 1) != 0);
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // RNG and geometry (verbatim integer semantics: i32/u32 wrap, division truncates toward zero, >> is arithmetic)
@@ -166,7 +230,7 @@ fn atan_dir(x: i32) -> i32 {
     var hi = 64u;
     while (lo < hi) {
         let mid = (lo + hi) / 2u;
-        if (T.tan[mid] < uv) {
+        if (T.tan[mid >> 2u][mid & 3u] < uv) {
             lo = mid + 1u;
         } else {
             hi = mid;
@@ -196,16 +260,16 @@ fn clampi(v: i32, lo: i32, hi: i32) -> i32 {
     return v;
 }
 
-// units_distance between type ta at pixel (ax, ay) and type tb at (bx, by)
-fn edist(ta: i32, ax: i32, ay: i32, tb: i32, bx: i32, by: i32) -> i32 {
-    let afx = ax - T.rows[ta].dl;
-    let atx = ax + T.rows[ta].dr + 1;
-    let afy = ay - T.rows[ta].du;
-    let aty = ay + T.rows[ta].dd + 1;
-    let bfx = bx - T.rows[tb].dl;
-    let btx = bx + T.rows[tb].dr + 1;
-    let bfy = by - T.rows[tb].du;
-    let bty = by + T.rows[tb].dd + 1;
+// units_distance between box a = (dl, du, dr, dd) at pixel (ax, ay) and box b at (bx, by)
+fn edist(a: vec4<i32>, ax: i32, ay: i32, b: vec4<i32>, bx: i32, by: i32) -> i32 {
+    let afx = ax - a.x;
+    let atx = ax + a.z + 1;
+    let afy = ay - a.y;
+    let aty = ay + a.w + 1;
+    let bfx = bx - b.x;
+    let btx = bx + b.z + 1;
+    let bfy = by - b.y;
+    let bty = by + b.w + 1;
     var dx = 0;
     if (afx > btx) { dx = afx - btx; } else if (bfx > atx) { dx = bfx - atx; }
     var dy = 0;
@@ -213,175 +277,194 @@ fn edist(ta: i32, ax: i32, ay: i32, tb: i32, bx: i32, by: i32) -> i32 {
     return xy_length(dx, dy);
 }
 
-fn box_in_square(ty: i32, ox: i32, oy: i32, cx: i32, cy: i32, r: i32) -> bool {
-    return ox - T.rows[ty].dl < cx + r && ox + T.rows[ty].dr + 1 > cx - r && oy - T.rows[ty].du < cy + r && oy + T.rows[ty].dd + 1 > cy - r;
+fn box_in_square(d: vec4<i32>, ox: i32, oy: i32, cx: i32, cy: i32, r: i32) -> bool {
+    return ox - d.x < cx + r && ox + d.z + 1 > cx - r && oy - d.y < cy + r && oy + d.w + 1 > cy - r;
 }
 
-fn wsel(me_ty: i32, tg_ty: i32) -> i32 {
-    let w = select(0, 1, T.rows[tg_ty].flying != 0);
-    return select(w, -1, T.rows[me_ty].w[w].kind == WK_NONE);
+// weapon of `me_ty` against a target that is flying or not; -1 = cannot attack it
+fn wsel(me_ty: i32, tg_fly: bool) -> i32 {
+    let w = select(0, 1, tg_fly);
+    return select(w, -1, wf(me_ty, w, W_KIND) == WK_NONE);
 }
 
-fn flight_frames(ty: i32, wi: i32, need0: i32) -> i32 {
+// lanes `me_ty` has a weapon against (wsel >= 0)
+fn targetable(me_ty: i32) -> u32 {
+    return select(0u, flym, wf(me_ty, 1, W_KIND) != WK_NONE) | select(0u, ~flym, wf(me_ty, 0, W_KIND) != WK_NONE);
+}
+
+fn enemies() -> u32 { return am & select(own1, ~own1, owner() == 1u); }
+
+fn flight_frames(t: i32, wi: i32, need0: i32) -> i32 {
     let need = need0 * 256;
-    let acc = T.rows[ty].w[wi].acc;
-    let speed = T.rows[ty].w[wi].speed;
+    let acc = wf(t, wi, W_ACC);
+    let speed = wf(t, wi, W_SPEED);
     var cov = 0;
-    var sp = 0;
+    var s = 0;
     var k = 0;
     while (cov < need && k < 64) {
         k += 1;
-        sp += acc;
-        if (sp > speed) { sp = speed; }
-        cov += sp;
+        s += acc;
+        if (s > speed) { s = speed; }
+        cov += s;
     }
     return k;
 }
 
-fn halt_px(ty: i32, sp: i32) -> i32 {
-    let acc = T.rows[ty].acc;
-    if (T.rows[ty].mtype != 0 || sp == 0 || acc == 0) { return 0; }
-    return (((sp * sp) / acc) / 2) >> 8u;
+fn halt_px(t: i32, s: i32) -> i32 {
+    let acc = rf(t, R_ACC);
+    if (rf(t, R_MTYPE) != 0 || s == 0 || acc == 0) { return 0; }
+    return (((s * s) / acc) / 2) >> 8u;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Target selection. "me" is always this lane's registers; peers come from s_pos / s_meta.
+// Target selection. "me" is always this lane's registers; peers come from s_pos / s_meta / s_dim and the masks.
 
-fn nearest_enemy() -> i32 {
-    let acq = T.rows[u_ty].acq * 32;
-    let mx = px(u_x);
-    let my = px(u_y);
-    var best = NONE;
-    var bs = IMAX;
-    var bx = IMAX;
-    for (var k = 0u; k < N; k++) {
-        let m = s_meta[gb + k];
-        if (m_alive(m) && m_owner(m) != u_owner) {
-            let oty = m_ty(m);
-            if (wsel(u_ty, oty) >= 0) {
-                let w = s_pos[gb + k];
-                let ox = wx(w);
-                let oy = wy(w);
-                if (edist(u_ty, mx, my, oty, ox, oy) <= acq) {
-                    let sc = xy_length(ox - mx, oy - my);
-                    let left = ox - T.rows[oty].dl;
-                    if (sc < bs || (sc == bs && left <= bx)) {
-                        bs = sc;
-                        bx = left;
-                        best = i32(k);
-                    }
-                }
+// `nearest_enemy` for every lane with `need`, evaluated in parallel across the subgroup: per needing lane n (uniform
+// loop over the ballot), every lane scores ITSELF as a candidate for n and three subgroup reductions pick the winner.
+// Must be called in subgroup-uniform control flow (all 32 lanes). The serial reference scans k ascending and replaces
+// the best when `sc < bs || (sc == bs && left <= bx)`; the result is the lexicographic minimum of (sc, left) and, among
+// exact ties, the LARGEST k -- hence min sc, then min left, then max k. Needer data comes from shared memory: its
+// start-of-frame position s_pos[n] equals px(u_x) of that lane at this point (nothing moves before motion).
+fn nearest_all(j: u32, need: bool) -> i32 {
+    var res = NONE;
+    var nm = subgroupBallot(need).x;
+    let cw = s_pos[gb + j];
+    let cx = wx(cw);
+    let cy = wy(cw);
+    let cd = ud(s_dim[gb + j]);
+    while (nm != 0u) {
+        let n = countTrailingZeros(nm);
+        nm &= nm - 1u;
+        let nty = m_ty(s_meta[gb + n]);
+        let cand = am & select(own1, ~own1, bit(own1, n)) & targetable(nty);
+        var sc = IMAX;
+        var left = IMAX;
+        if (bit(cand, j)) {
+            let nw = s_pos[gb + n];
+            let nx = wx(nw);
+            let ny = wy(nw);
+            if (edist(tdims(nty), nx, ny, cd, cx, cy) <= rf(nty, R_ACQ) * 32) {
+                sc = xy_length(cx - nx, cy - ny);
+                left = cx - cd.x;
             }
         }
+        let msc = subgroupMin(sc);
+        let ml = subgroupMin(select(IMAX, left, sc == msc));
+        let mk = subgroupMax(select(0u, j + 1u, sc == msc && left == ml && sc != IMAX));
+        if (j == n) {
+            res = i32(mk) - 1;
+        }
     }
-    return best;
+    return res;
 }
 
 fn move_range_k(m: u32) -> i32 {
     if (P.halt_range == 0) { return 0; }
-    if (u_sp == 0) { return 0; }
-    if (m_sp(m) != 0 && dir_err(m_hd(m), u_hd) <= 32) { return 0; }
-    return halt_px(u_ty, u_sp);
+    let s = sp();
+    if (s == 0) { return 0; }
+    if (m_sp(m) != 0 && dir_err(m_hd(m), hd()) <= 32) { return 0; }
+    return halt_px(ty(), s);
 }
 
 fn in_move_range(k: i32) -> bool {
-    let m = s_meta[gb + u32(k)];
-    let tty = m_ty(m);
-    let wi = wsel(u_ty, tty);
+    let me_ty = ty();
+    let wi = wsel(me_ty, bit(flym, u32(k)));
     if (wi < 0) { return false; }
     let w = s_pos[gb + u32(k)];
-    let d = edist(u_ty, px(u_x), px(u_y), tty, wx(w), wy(w));
-    let minr = T.rows[u_ty].w[wi].min_range;
+    let d = edist(tdims(me_ty), px(u_x), px(u_y), ud(s_dim[gb + u32(k)]), wx(w), wy(w));
+    let minr = wf(me_ty, wi, W_MINR);
     if (minr != 0 && d <= minr) { return false; }
-    return d <= T.rows[u_ty].w[wi].max_range + move_range_k(m);
+    return d <= wf(me_ty, wi, W_MAXR) + move_range_k(s_meta[gb + u32(k)]);
 }
 
 fn should_change(old: i32, nw: i32) -> bool {
     if (old == nw) { return false; }
     if (old < 0 || P.auto_latest != 0) { return true; }
-    let o = s_meta[gb + u32(old)];
-    if (!m_alive(o) || wsel(u_ty, m_ty(o)) < 0) { return true; }
+    if (!bit(am, u32(old)) || wsel(ty(), bit(flym, u32(old))) < 0) { return true; }
     return in_move_range(nw) && !in_move_range(old);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Phase A: act
 
-fn turn_limit() -> i32 {
-    let r = T.rows[u_ty].turn;
-    return select(r * P.fly_turn8 / 8, r, T.rows[u_ty].mtype == 2);
-}
-
-fn move_toward(gx: i32, gy: i32) {
-    let want = dir_of(gx - px(u_x), gy - px(u_y));
-    let tl = turn_limit();
-    let err = ((want - u_hd + 128) & 255) - 128;
-    u_hd = (u_hd + clampi(err, -tl, tl)) & 255;
-    if (T.rows[u_ty].mtype == 2) {
-        u_sp = select(0, T.rows[u_ty].top * P.walk_pct / 100, dir_err(want, u_hd) < 32);
+// `want` = dir_of(move point - position), computed once per frame in lane_act
+fn move_toward(want: i32) {
+    let t = ty();
+    let tl = rf(t, R_TURNL);
+    let h0 = hd();
+    let err = ((want - h0 + 128) & 255) - 128;
+    let h = (h0 + clampi(err, -tl, tl)) & 255;
+    set_hd(h);
+    if (rf(t, R_MTYPE) == 2) {
+        set_sp(select(0, rf(t, R_WALK), dir_err(want, h) < 32));
     } else {
-        u_sp = clampi(u_sp + T.rows[u_ty].acc, 0, T.rows[u_ty].top);
+        set_sp(clampi(sp() + rf(t, R_ACC), 0, rf(t, R_TOP)));
     }
 }
 
 fn stop_unit() {
-    let acc = T.rows[u_ty].acc;
-    if (T.rows[u_ty].mtype == 2) {
-        u_sp = 0;
+    let t = ty();
+    let acc = rf(t, R_ACC);
+    let s = sp();
+    if (rf(t, R_MTYPE) == 2) {
+        set_sp(0);
     } else {
-        u_sp = select(0, u_sp - acc, u_sp > acc);
+        set_sp(select(0, s - acc, s > acc));
     }
 }
 
-fn face(gx: i32, gy: i32) {
-    let want = dir_of(gx - px(u_x), gy - px(u_y));
-    let tl = T.rows[u_ty].turn;
-    let err = ((want - u_hd + 128) & 255) - 128;
-    u_hd = (u_hd + clampi(err, -tl, tl)) & 255;
+fn face(want: i32) {
+    let tl = rf(ty(), R_TURN);
+    let h0 = hd();
+    let err = ((want - h0 + 128) & 255) - 128;
+    set_hd((h0 + clampi(err, -tl, tl)) & 255);
 }
 
 fn advance() {
-    let h = u32(u_hd & 255);
-    u_x += (T.dir[2u * h] * u_sp) >> 8u;
-    u_y += (T.dir[2u * h + 1u] * u_sp) >> 8u;
+    let d = dirv(hd());
+    let s = sp();
+    u_x += (d.x * s) >> 8u;
+    u_y += (d.y * s) >> 8u;
 }
 
 // `apply_repulse_field` (Theta.air_k); (sx, sy) = this lane's start-of-frame pixel position
-fn air_repulse(sx: i32, sy: i32, f: i32, seed: u32) {
+fn air_repulse(j: u32, sx: i32, sy: i32, f: i32, seed: u32) {
     let cx = sx / 48;
     let cy = sy / 48;
     var strength = 0;
-    for (var m = 0u; m < N; m++) {
-        let mm = s_meta[gb + m];
+    var c = am & flym;
+    while (c != 0u) {
+        let m = countTrailingZeros(c);
+        c &= c - 1u;
         let w = s_pos[gb + m];
-        if (m_alive(mm) && T.rows[m_ty(mm)].flying != 0 && wx(w) / 48 == cx && wy(w) / 48 == cy) {
+        if (wx(w) / 48 == cx && wy(w) / 48 == cy) {
             strength += 1;
         }
     }
     if (strength <= 1) {
-        u_rcnt = 0;
+        set_rcnt(0);
         return;
     }
-    if (u_rinit == 0) {
-        u_rdir = i32(rng(seed, f, u_serial, 200u) & 255u);
-        u_rinit = 1;
-        u_rcnt = 0;
+    if (!rinit()) {
+        set_rdir(i32(rng(seed, f, serial(j), 200u) & 255u));
+        u_t |= 1u << 23u;
+        set_rcnt(0);
     }
-    if (u_rcnt > 0) {
-        u_rcnt -= 1;
+    if (rcnt() > 0) {
+        set_rcnt(rcnt() - 1);
     } else {
-        u_rcnt = 7;
-        if (u_moving != 0) {
-            let td = dir_of(u_mx - px(u_x), u_my - px(u_y));
-            let idx = (u_rdir - td) & 255;
+        set_rcnt(7);
+        if (moving()) {
+            let td = dir_of(wx(u_m) - px(u_x), wy(u_m) - px(u_y));
+            let idx = (rdir() - td) & 255;
             let v = (idx % 32) + select(-64, 32, idx < 128);
-            u_rdir = (td + v) & 255;
+            set_rdir((td + v) & 255);
         }
     }
-    let h = u32(u_rdir & 255);
-    var rx = T.dir[2u * h] / 2;
-    var ry = T.dir[2u * h + 1u] / 2;
-    if (u_moving == 0) {
+    let d = dirv(rdir());
+    var rx = d.x / 2;
+    var ry = d.y / 2;
+    if (!moving()) {
         let mm = strength / 4 + 1;
         rx = rx * mm / 2;
         ry = ry * mm / 2;
@@ -393,21 +476,24 @@ fn air_repulse(sx: i32, sy: i32, f: i32, seed: u32) {
 // Returns the lane's packed hit events.
 fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
     var evw = 0u;
-    u_hsrc = NONE;
+    set_hsrc(NONE);
+    let me_ty = ty();
     // ---- pending hits (bullets outlive their owner; bounces need a living owner)
     for (var k = 0u; k < 2u; k++) {
         if (u_hdue[k] == f) {
-            let wi = u_hw[k];
-            let kind = T.rows[u_ty].w[wi].kind;
-            let stage = u_hst[k];
-            let tg = u_htgt[k];
-            let miss = stage == 0 && P.miss != 0 && kind != WK_MELEE && (rng(seed, f, u_serial, 8u + k) & 255u) == 0u;
+            let hs = u_hit >> (16u * k);
+            let tg = i32(hs & 63u) - 1;
+            let prev = i32((hs >> 6u) & 63u) - 1;
+            let stage = i32((hs >> 12u) & 3u);
+            let wi = i32((hs >> 14u) & 1u);
+            let kind = wf(me_ty, wi, W_KIND);
+            let miss = stage == 0 && P.miss != 0 && kind != WK_MELEE && (rng(seed, f, serial(j), 8u + k) & 255u) == 0u;
             if (!miss) {
                 // a missed event deals nothing and sets no hsrc in lane_damage, so it is simply not emitted
-                evw |= (u32(tg + 1) | (u32(wi) << 6u) | (u32(stage) << 7u) | (u32(u_ty) << 9u)) << (16u * k);
+                evw |= (u32(tg + 1) | (u32(wi) << 6u) | (u32(stage) << 7u) | (u32(me_ty) << 9u)) << (16u * k);
             }
             u_hdue[k] = -1;
-            if (kind == WK_BOUNCE && stage < 2 && u_alive != 0 && !miss) {
+            if (kind == WK_BOUNCE && stage < 2 && alive() && !miss) {
                 let tw = s_pos[gb + u32(tg)];
                 let tpx = wx(tw);
                 let tpy = wy(tw);
@@ -416,216 +502,234 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
                 var bkey = IMAX;
                 var bdist = 0;
                 let from_x = tpx - 96;
-                for (var m = 0u; m < N; m++) {
-                    let mm = s_meta[gb + m];
-                    let oty = m_ty(mm);
-                    if (m_alive(mm) && m_owner(mm) != u_owner && i32(m) != tg && i32(m) != u_hprev[k] && wsel(u_ty, oty) >= 0) {
-                        let ow = s_pos[gb + m];
-                        let ox = wx(ow);
-                        let oy = wy(ow);
-                        let dx = abs(ox - tpx);
-                        let dy = abs(oy - tpy);
-                        var inside = dx <= 96 && dy <= 96;
-                        if (P.box_find != 0) { inside = box_in_square(oty, ox, oy, tpx, tpy, 96); }
-                        if (inside) {
-                            let d = xy_length(dx, dy);
-                            let left = ox - T.rows[oty].dl;
-                            let key = select(ox + T.rows[oty].dr + 1, left, left >= from_x);
-                            if (P.bounce_first != 0) {
-                                if (key < bkey) {
-                                    bkey = key;
-                                    bdist = d;
-                                    nb = i32(m);
-                                }
-                            } else if (d < bd) {
-                                bd = d;
+                var c = enemies() & targetable(me_ty) & ~(lbit(tg) | lbit(prev));
+                while (c != 0u) {
+                    let m = countTrailingZeros(c);
+                    c &= c - 1u;
+                    let ow = s_pos[gb + m];
+                    let ox = wx(ow);
+                    let oy = wy(ow);
+                    let od = ud(s_dim[gb + m]);
+                    let dx = abs(ox - tpx);
+                    let dy = abs(oy - tpy);
+                    var inside = dx <= 96 && dy <= 96;
+                    if (P.box_find != 0) { inside = box_in_square(od, ox, oy, tpx, tpy, 96); }
+                    if (inside) {
+                        let d = xy_length(dx, dy);
+                        let left = ox - od.x;
+                        let key = select(ox + od.z + 1, left, left >= from_x);
+                        if (P.bounce_first != 0) {
+                            if (key < bkey) {
+                                bkey = key;
                                 bdist = d;
                                 nb = i32(m);
                             }
+                        } else if (d < bd) {
+                            bd = d;
+                            bdist = d;
+                            nb = i32(m);
                         }
                     }
                 }
                 if (nb >= 0) {
-                    let speed = T.rows[u_ty].w[wi].speed;
+                    let speed = wf(me_ty, wi, W_SPEED);
                     let fl = select(0, (bdist * 256 + speed - 1) / speed, speed > 0);
                     u_hdue[k] = f + select(fl, 1, fl < 1);
-                    u_hprev[k] = tg;
-                    u_htgt[k] = nb;
-                    u_hst[k] = stage + 1;
+                    let slot = u32(nb + 1) | (u32(tg + 1) << 6u) | (u32(stage + 1) << 12u) | (u32(wi) << 14u);
+                    u_hit = insertBits(u_hit, slot, 16u * k, 16u);
                 }
             }
         }
     }
-    if (u_alive == 0) {
+    // ---- orders, part 1: decide who needs `nearest_enemy` (every lane must reach nearest_all, so no early return)
+    let live = alive();
+    var order = 0; // 1 AttackMove, 2 AttackUnit (this frame executes that order)
+    var need = false;
+    var nt = NONE;
+    var tg = NONE;
+    var locked = false;
+    if (live) {
+        if (tgt() >= 0 && !bit(am, u32(tgt()))) {
+            set_tgt(NONE);
+        }
+        if (aut() >= 0 && !bit(am, u32(aut()))) {
+            set_aut(NONE);
+        }
+        let attacking = mode() == MODE_ATTACK;
+        locked = f < lock();
+        if (mtimer() > 0) {
+            set_mtimer(mtimer() - 1);
+        }
+        var execute = false;
+        if (ptimer() == 0) {
+            execute = true;
+            set_ptimer(8);
+        } else {
+            set_ptimer(ptimer() - 1);
+        }
+        if (execute && !attacking) {
+            // ---- AttackMove
+            order = 1;
+            if (aut() >= 0) {
+                nt = aut();
+                set_aut(NONE);
+            } else if (mtimer() == 0) {
+                set_mtimer(15);
+                need = true;
+            }
+        } else if (execute) {
+            // ---- AttackUnit (attack_unit_reacquire_target)
+            order = 2;
+            tg = tgt();
+            var prio = 2;
+            if (tg >= 0) {
+                if (wsel(me_ty, bit(flym, u32(tg))) >= 0) {
+                    prio = select(1, 0, in_move_range(tg));
+                } else {
+                    tg = NONE;
+                }
+            }
+            let a = aut();
+            if (prio != 0 && a >= 0) {
+                if (bit(am, u32(a)) && wsel(me_ty, bit(flym, u32(a))) >= 0) {
+                    let pa = select(1, 0, in_move_range(a));
+                    if (pa < prio) {
+                        prio = pa;
+                        tg = a;
+                    }
+                } else {
+                    set_aut(NONE);
+                }
+            }
+            need = prio != 0;
+        }
+    }
+    let nn = nearest_all(j, need);
+    if (!live) {
         return evw;
     }
-    if (u_tgt >= 0 && !m_alive(s_meta[gb + u32(u_tgt)])) {
-        u_tgt = NONE;
-    }
-    if (u_auto >= 0 && !m_alive(s_meta[gb + u32(u_auto)])) {
-        u_auto = NONE;
-    }
-    let attacking = u_mode == MODE_ATTACK;
-    let locked = f < u_lock;
-    if (u_mtimer > 0) {
-        u_mtimer -= 1;
-    }
-    var execute = false;
-    if (u_ptimer == 0) {
-        execute = true;
-        u_ptimer = 8;
-    } else {
-        u_ptimer -= 1;
-    }
-    if (execute && !attacking) {
-        // ---- AttackMove
-        var nt = NONE;
-        if (u_auto >= 0) {
-            nt = u_auto;
-            u_auto = NONE;
-        } else if (u_mtimer == 0) {
-            u_mtimer = 15;
-            nt = nearest_enemy();
+    // ---- orders, part 2
+    var fire = false;
+    var d = 0;
+    var wi = 0;
+    if (order == 1) {
+        if (need) {
+            nt = nn;
         }
         if (nt >= 0) {
-            u_tgt = nt;
-            u_mode = MODE_ATTACK;
-            u_auto = NONE;
-            u_moving = 0;
-            u_ptimer = 0;
+            set_tgt(nt);
+            set_mode(MODE_ATTACK);
+            set_aut(NONE);
+            set_moving(false);
+            set_ptimer(0);
         } else {
-            u_moving = 1;
-            u_mx = u_gx;
-            u_my = u_gy;
+            set_moving(true);
+            u_m = pk(init[j * UNIT_WORDS + 12u], init[j * UNIT_WORDS + 13u]);
         }
-    } else if (execute) {
-        // ---- AttackUnit (attack_unit_reacquire_target)
-        var tg = u_tgt;
-        var prio = 2;
-        if (tg >= 0) {
-            if (wsel(u_ty, m_ty(s_meta[gb + u32(tg)])) >= 0) {
-                prio = select(1, 0, in_move_range(tg));
-            } else {
-                tg = NONE;
-            }
+    } else if (order == 2) {
+        if (need && nn >= 0) {
+            tg = nn;
         }
-        if (prio != 0 && u_auto >= 0) {
-            let am = s_meta[gb + u32(u_auto)];
-            if (m_alive(am) && wsel(u_ty, m_ty(am)) >= 0) {
-                let pa = select(1, 0, in_move_range(u_auto));
-                if (pa < prio) {
-                    prio = pa;
-                    tg = u_auto;
-                }
-            } else {
-                u_auto = NONE;
-            }
-        }
-        if (prio != 0) {
-            let nt = nearest_enemy();
-            if (nt >= 0) {
-                tg = nt;
-            }
-        }
-        u_tgt = tg;
+        set_tgt(tg);
         if (tg < 0) {
-            u_mode = MODE_AMOVE;
-            u_auto = NONE;
-            u_moving = 0;
-            u_ptimer = 0;
+            set_mode(0);
+            set_aut(NONE);
+            set_moving(false);
+            set_ptimer(0);
         } else {
-            let om = s_meta[gb + u32(tg)];
             let ow = s_pos[gb + u32(tg)];
-            let oty = m_ty(om);
-            let wi = wsel(u_ty, oty);
-            let d = edist(u_ty, px(u_x), px(u_y), oty, wx(ow), wy(ow));
-            let max_range = T.rows[u_ty].w[wi].max_range;
-            let min_range = T.rows[u_ty].w[wi].min_range;
-            let out = d > max_range + move_range_k(om) + select(0, P.hyst, u_moving == 0);
-            u_mx = wx(ow);
-            u_my = wy(ow);
-            u_moving = select(0, 1, out);
-            // ---- fire (attack_unit_fire_weapon)
-            if (f < u_nfire) {
-                let cd = u_nfire - f;
-                if (u_ptimer > cd - 1) { u_ptimer = cd - 1; }
-            } else if (f >= u_lock) {
-                let want = dir_of(u_mx - px(u_x), u_my - px(u_y));
-                let faced = dir_err(want, u_hd) <= T.rows[u_ty].w[wi].angle;
-                let in_rng = d <= max_range && (min_range == 0 || d >= min_range);
-                if (in_rng && !faced) {
-                    u_ptimer = 0;
-                } else if (in_rng) {
-                    let jit = i32(rng(seed, f, u_serial, 0u) & 3u);
-                    u_nfire = f + T.rows[u_ty].w[wi].cooldown + jit - 1;
-                    u_lock = f + T.rows[u_ty].w[wi].t_lock;
-                    let tspan = T.rows[u_ty].w[wi].t_dmg_span;
-                    var span = 0;
-                    if (tspan > 0) { span = i32(rng(seed, f, u_serial, 1u) % (u32(tspan) + 1u)); }
-                    let kind = T.rows[u_ty].w[wi].kind;
-                    var fl = 0;
-                    if (kind == WK_FLY || kind == WK_BOUNCE) {
-                        let half = (T.rows[u_ty].dl + T.rows[u_ty].dr + 1) / 2;
-                        let v = d + half - T.rows[u_ty].w[wi].fwd;
-                        let need = select(0, v + P.hit_margin, v > 0);
-                        fl = T.rows[u_ty].w[wi].t_init + flight_frames(u_ty, wi, need) + P.fly_off + select(0, P.bounce_off, kind == WK_BOUNCE);
-                    } else if (kind == WK_APPEAR) {
-                        fl = T.rows[u_ty].w[wi].t_init;
-                    }
-                    let due = f + T.rows[u_ty].w[wi].t_dmg + P.dmg_off + span + select(fl, 0, fl < 0);
-                    var slot = 2u;
-                    if (u_hdue[0] < 0) { slot = 0u; } else if (u_hdue[1] < 0) { slot = 1u; }
-                    if (slot < 2u) {
-                        u_hdue[slot] = select(due, f + 1, due <= f);
-                        u_htgt[slot] = tg;
-                        u_hst[slot] = 0;
-                        u_hw[slot] = wi;
-                        u_hprev[slot] = NONE;
-                    }
-                    let cd = u_nfire - f;
-                    if (u_ptimer > cd - 1) { u_ptimer = cd - 1; }
-                }
+            wi = wsel(me_ty, bit(flym, u32(tg)));
+            d = edist(tdims(me_ty), px(u_x), px(u_y), ud(s_dim[gb + u32(tg)]), wx(ow), wy(ow));
+            let out = d > wf(me_ty, wi, W_MAXR) + move_range_k(s_meta[gb + u32(tg)]) + select(0, P.hyst, !moving());
+            u_m = ow;
+            set_moving(out);
+            let nf = nfire();
+            if (f < nf) {
+                let cd = nf - f;
+                if (ptimer() > cd - 1) { set_ptimer(cd - 1); }
+            } else if (f >= lock()) {
+                fire = true;
             }
+        }
+    }
+    // One direction for fire, move and face: all three aim at the move point u_m from the unmoved position. Computed
+    // after the order branches reconverge, so the subgroup runs dir_of (a division + 6-step search) once per frame.
+    let want = dir_of(wx(u_m) - px(u_x), wy(u_m) - px(u_y));
+    // ---- fire (attack_unit_fire_weapon)
+    if (fire) {
+        let max_range = wf(me_ty, wi, W_MAXR);
+        let min_range = wf(me_ty, wi, W_MINR);
+        let faced = dir_err(want, hd()) <= wf(me_ty, wi, W_ANGLE);
+        let in_rng = d <= max_range && (min_range == 0 || d >= min_range);
+        if (in_rng && !faced) {
+            set_ptimer(0);
+        } else if (in_rng) {
+            let jit = i32(rng(seed, f, serial(j), 0u) & 3u);
+            let nfn = f + wf(me_ty, wi, W_CD) + jit - 1;
+            u_fire = pk(nfn, f + wf(me_ty, wi, W_TLOCK));
+            let tspan = wf(me_ty, wi, W_TSPAN);
+            var span = 0;
+            if (tspan > 0) { span = i32(rng(seed, f, serial(j), 1u) % (u32(tspan) + 1u)); }
+            let kind = wf(me_ty, wi, W_KIND);
+            var fl = 0;
+            if (kind == WK_FLY || kind == WK_BOUNCE) {
+                let md = tdims(me_ty);
+                let half = (md.x + md.z + 1) / 2;
+                let v = d + half - wf(me_ty, wi, W_FWD);
+                let fneed = select(0, v + P.hit_margin, v > 0);
+                fl = wf(me_ty, wi, W_TINIT) + flight_frames(me_ty, wi, fneed) + P.fly_off + select(0, P.bounce_off, kind == WK_BOUNCE);
+            } else if (kind == WK_APPEAR) {
+                fl = wf(me_ty, wi, W_TINIT);
+            }
+            let due = f + wf(me_ty, wi, W_TDMG) + P.dmg_off + span + select(fl, 0, fl < 0);
+            var slot = 2u;
+            if (u_hdue[0] < 0) { slot = 0u; } else if (u_hdue[1] < 0) { slot = 1u; }
+            if (slot < 2u) {
+                u_hdue[slot] = select(due, f + 1, due <= f);
+                // target, prev NONE, stage 0, weapon
+                u_hit = insertBits(u_hit, u32(tg + 1) | (u32(wi) << 14u), 16u * slot, 16u);
+            }
+            let cd = nfn - f;
+            if (ptimer() > cd - 1) { set_ptimer(cd - 1); }
         }
     }
     // ---- motion
     if (locked) {
         stop_unit();
-    } else if (u_moving != 0) {
-        move_toward(u_mx, u_my);
+    } else if (moving()) {
+        move_toward(want);
     } else {
         stop_unit();
-        if (u_mode == MODE_ATTACK) {
-            face(u_mx, u_my);
+        if (mode() == MODE_ATTACK) {
+            face(want);
         }
     }
     let ox = u_x;
     let oy = u_y;
     advance();
-    let flying = T.rows[u_ty].flying != 0;
+    let flying = bit(flym, j);
     if (flying && P.air_k != 0) {
-        air_repulse(px(ox), px(oy), f, seed);
+        air_repulse(j, px(ox), px(oy), f, seed);
     }
     if (P.block != 0 && !flying && (u_x != ox || u_y != oy)) {
         let mpx = px(u_x);
         let mpy = px(u_y);
-        let wr = T.rows[u_ty].dl + T.rows[u_ty].dr + 1;
-        let hr = T.rows[u_ty].du + T.rows[u_ty].dd + 1;
-        for (var m = 0u; m < N; m++) {
-            let mm = s_meta[gb + m];
-            if (m != j && m_alive(mm)) {
-                let oty = m_ty(mm);
-                if (T.rows[oty].flying == 0) {
-                    let hx = (wr + T.rows[oty].dl + T.rows[oty].dr + 1) / 2;
-                    let hy = (hr + T.rows[oty].du + T.rows[oty].dd + 1) / 2;
-                    let w = s_pos[gb + m];
-                    if (abs(mpx - wx(w)) < hx - P.block_slack && abs(mpy - wy(w)) < hy - P.block_slack) {
-                        u_x = ox;
-                        u_y = oy;
-                        u_sp = 0;
-                        break;
-                    }
-                }
+        let md = tdims(me_ty);
+        let wr = md.x + md.z + 1;
+        let hr = md.y + md.w + 1;
+        var c = am & ~flym & ~(1u << j);
+        while (c != 0u) {
+            let m = countTrailingZeros(c);
+            c &= c - 1u;
+            let od = ud(s_dim[gb + m]);
+            let hx = (wr + od.x + od.z + 1) / 2;
+            let hy = (hr + od.y + od.w + 1) / 2;
+            let w = s_pos[gb + m];
+            if (abs(mpx - wx(w)) < hx - P.block_slack && abs(mpy - wy(w)) < hy - P.block_slack) {
+                u_x = ox;
+                u_y = oy;
+                set_sp(0);
+                break;
             }
         }
     }
@@ -633,38 +737,37 @@ fn lane_act(j: u32, f: i32, seed: u32) -> u32 {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Phase S: separation (reads post-act positions s_apos)
+// Phase S: separation (reads post-act positions s_apos). Runs only when >= 2 ground units are alive.
 
 fn lane_sep(j: u32) -> vec2<i32> {
-    if (u_alive == 0) { return vec2<i32>(0, 0); }
-    if (T.rows[u_ty].flying != 0) { return vec2<i32>(0, 0); }
+    if (!alive() || bit(flym, j)) { return vec2<i32>(0, 0); }
     let k = P.sep_k;
-    if (k == 0) { return vec2<i32>(0, 0); }
     let mx = px(u_x);
     let my = px(u_y);
-    let wr = T.rows[u_ty].dl + T.rows[u_ty].dr + 1;
-    let hr = T.rows[u_ty].du + T.rows[u_ty].dd + 1;
+    let md = tdims(ty());
+    let wr = md.x + md.z + 1;
+    let hr = md.y + md.w + 1;
     var acc = vec2<i32>(0, 0);
-    for (var m = 0u; m < N; m++) {
-        let mm = s_meta[gb + m];
-        let oty = m_ty(mm);
-        if (m != j && m_alive(mm) && T.rows[oty].flying == 0) {
-            let hx = (wr + T.rows[oty].dl + T.rows[oty].dr + 1) / 2;
-            let hy = (hr + T.rows[oty].du + T.rows[oty].dd + 1) / 2;
-            let w = s_apos[gb + m];
-            let ddx = mx - wx(w);
-            let ddy = my - wy(w);
-            let ovx = hx - abs(ddx);
-            let ovy = hy - abs(ddy);
-            if (ovx > 0 && ovy > 0) {
-                let tie = select(1, -1, j < m);
-                if (ovx < ovy) {
-                    let sgn = select(select(tie, -1, ddx < 0), 1, ddx > 0);
-                    acc.x += sgn * ovx * k / 2;
-                } else {
-                    let sgn = select(select(tie, -1, ddy < 0), 1, ddy > 0);
-                    acc.y += sgn * ovy * k / 2;
-                }
+    var c = am & ~flym & ~(1u << j);
+    while (c != 0u) {
+        let m = countTrailingZeros(c);
+        c &= c - 1u;
+        let od = ud(s_dim[gb + m]);
+        let hx = (wr + od.x + od.z + 1) / 2;
+        let hy = (hr + od.y + od.w + 1) / 2;
+        let w = s_apos[gb + m];
+        let ddx = mx - wx(w);
+        let ddy = my - wy(w);
+        let ovx = hx - abs(ddx);
+        let ovy = hy - abs(ddy);
+        if (ovx > 0 && ovy > 0) {
+            let tie = select(1, -1, j < m);
+            if (ovx < ovy) {
+                let sgn = select(select(tie, -1, ddx < 0), 1, ddx > 0);
+                acc.x += sgn * ovx * k / 2;
+            } else {
+                let sgn = select(select(tie, -1, ddy < 0), 1, ddy > 0);
+                acc.y += sgn * ovy * k / 2;
             }
         }
     }
@@ -672,31 +775,36 @@ fn lane_sep(j: u32) -> vec2<i32> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Phase D: damage (weapon_deal_damage, verbatim fp8 arithmetic)
+// Phase D: damage (weapon_deal_damage, verbatim fp8 arithmetic). evm: lanes that emitted events.
 
 fn fp_mul(a: i32, b: i32) -> i32 { return (a * b) >> 8u; }
 
-fn lane_damage(j: u32) {
-    u_hsrc = NONE;
-    if (u_alive == 0) { return; }
-    let armor = T.rows[u_ty].armor * 256;
-    let size = T.rows[u_ty].size;
-    let has_shield = T.rows[u_ty].has_shield != 0;
-    for (var s = 0u; s < N; s++) {
+fn lane_damage(j: u32, evm: u32) {
+    if (!alive()) { return; }
+    let me_ty = ty();
+    let armor = rf(me_ty, R_ARMOR) * 256;
+    let size = rf(me_ty, R_SIZE);
+    let has_shield = rf(me_ty, R_HAS_SHIELD) != 0;
+    var hp = i32(u_hpsh & 0xFFFFu);
+    var sh = i32(u_hpsh >> 16u);
+    var c = evm;
+    while (c != 0u) {
+        let s = countTrailingZeros(c);
+        c &= c - 1u;
         let ew = s_ev[gb + s];
         for (var k = 0u; k < 2u; k++) {
             let e = (ew >> (16u * k)) & 0xFFFFu;
-            if (e != 0u && (e & 63u) == j + 1u && u_alive != 0) {
+            if (e != 0u && (e & 63u) == j + 1u && alive()) {
                 let wi = i32((e >> 6u) & 1u);
                 let stage = (e >> 7u) & 3u;
                 let sty = i32((e >> 9u) & 7u);
                 let div = select(select(9, 3, stage == 1u), 1, stage == 0u);
-                let dtype = T.rows[sty].w[wi].dtype;
-                var damage = T.rows[sty].w[wi].dmg / div;
+                let dtype = wf(sty, wi, W_DTYPE);
+                var damage = wf(sty, wi, W_DMG) / div;
                 if (damage < 128) { damage = 128; }
                 var sd = 0;
-                if (has_shield && u_sh >= 256) {
-                    sd = select(damage, u_sh, damage > u_sh);
+                if (has_shield && sh >= 256) {
+                    sd = select(damage, sh, damage > sh);
                     damage -= sd;
                 }
                 if (dtype != DT_IGNORE_ARMOR) {
@@ -710,46 +818,48 @@ fn lane_damage(j: u32) {
                     if (size == 0) { damage = 0; } else if (size == 2) { damage = fp_mul(damage, 128); } else if (size == 3) { damage = fp_mul(damage, 64); }
                 }
                 if (sd == 0 && damage < 128) { damage = 128; }
-                u_hsrc = i32(s);
-                if (sd != 0) { u_sh -= sd; }
-                if (damage < u_hp) {
-                    u_hp -= damage;
+                set_hsrc(i32(s));
+                if (sd != 0) { sh -= sd; }
+                if (damage < hp) {
+                    hp -= damage;
                 } else {
-                    u_hp = 0;
-                    u_alive = 0;
+                    hp = 0;
+                    u_f &= ~1u;
                 }
             }
         }
     }
+    u_hpsh = u32(hp) | (u32(sh) << 16u);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Phase R: retaliation (reads final s_pos / s_meta)
+// Phase R: retaliation (reads final s_pos / s_meta). hm: lanes alive and hit this frame (hsrc >= 0).
 
-fn lane_react(j: u32) -> i32 {
-    var a = u_auto;
-    if (P.retaliate == 0 || u_alive == 0) { return a; }
+fn lane_react(j: u32, hm: u32) -> i32 {
+    var a = aut();
+    if (!alive()) { return a; }
     let mx = px(u_x);
     let my = px(u_y);
-    for (var q = 0u; q < N; q++) {
-        let mq = s_meta[gb + q];
-        let src = m_hsrc(mq);
-        if (src >= 0 && m_alive(mq)) {
-            let ms = s_meta[gb + u32(src)];
-            if (m_owner(ms) != u_owner) {
-                var near = q == j;
-                if (!near && P.aoe != 0 && m_owner(mq) == u_owner) {
-                    let w = s_pos[gb + q];
-                    if (P.box_find != 0) {
-                        near = box_in_square(u_ty, mx, my, wx(w), wy(w), P.aoe_r);
-                    } else {
-                        near = abs(wx(w) - mx) <= P.aoe_r && abs(wy(w) - my) <= P.aoe_r;
-                    }
+    let me_ty = ty();
+    let me_own = owner();
+    var c = hm;
+    while (c != 0u) {
+        let q = countTrailingZeros(c);
+        c &= c - 1u;
+        let src = m_hsrc(s_meta[gb + q]);
+        if (((own1 >> u32(src)) & 1u) != me_own) {
+            var near = q == j;
+            if (!near && P.aoe != 0 && ((own1 >> q) & 1u) == me_own) {
+                let w = s_pos[gb + q];
+                if (P.box_find != 0) {
+                    near = box_in_square(tdims(me_ty), mx, my, wx(w), wy(w), P.aoe_r);
+                } else {
+                    near = abs(wx(w) - mx) <= P.aoe_r && abs(wy(w) - my) <= P.aoe_r;
                 }
-                if (near && wsel(u_ty, m_ty(ms)) >= 0 && m_alive(ms)) {
-                    if (should_change(a, src)) {
-                        a = src;
-                    }
+            }
+            if (near && wsel(me_ty, bit(flym, u32(src))) >= 0 && bit(am, u32(src))) {
+                if (should_change(a, src)) {
+                    a = src;
                 }
             }
         }
@@ -760,114 +870,51 @@ fn lane_react(j: u32) -> i32 {
 // ---------------------------------------------------------------------------------------------------------------
 // state movement
 
-fn load_init(j: u32) {
-    let b = j * UNIT_WORDS;
-    u_alive = init[b + 0u];
-    u_owner = init[b + 1u];
-    u_ty = init[b + 2u];
-    u_x = init[b + 3u];
-    u_y = init[b + 4u];
-    u_hp = init[b + 5u];
-    u_sh = init[b + 6u];
-    u_sp = init[b + 7u];
-    u_hd = init[b + 8u];
-    u_mode = init[b + 9u];
-    u_tgt = init[b + 10u];
-    u_auto = init[b + 11u];
-    u_gx = init[b + 12u];
-    u_gy = init[b + 13u];
-    u_nfire = init[b + 14u];
-    u_lock = init[b + 15u];
-    u_hdue = vec2<i32>(init[b + 16u], init[b + 17u]);
-    u_htgt = vec2<i32>(init[b + 18u], init[b + 19u]);
-    u_hst = vec2<i32>(init[b + 20u], init[b + 21u]);
-    u_hw = vec2<i32>(init[b + 22u], init[b + 23u]);
-    u_hprev = vec2<i32>(init[b + 24u], init[b + 25u]);
-    u_hsrc = NONE;
-    // 27 dead_f, 29 ovf, 38 path: debug-only fields, not simulated here
-    u_serial = init[b + 28u];
-    u_ptimer = init[b + 30u];
-    u_mtimer = init[b + 31u];
-    u_moving = init[b + 32u];
-    u_mx = init[b + 33u];
-    u_my = init[b + 34u];
-    u_rdir = init[b + 35u];
-    u_rcnt = init[b + 36u];
-    u_rinit = init[b + 37u];
+fn hslot(tg: i32, prev: i32, st: i32, w: i32) -> u32 {
+    return u32(tg + 1) | (u32(prev + 1) << 6u) | (u32(st) << 12u) | (u32(w) << 14u);
 }
 
-fn st_get(f: u32, i: u32, lanes: u32) -> i32 { return state[f * lanes + i]; }
+fn load_init(j: u32) {
+    let b = j * UNIT_WORDS;
+    u_x = init[b + 3u];
+    u_y = init[b + 4u];
+    // hsrc = NONE (field 0)
+    u_f = u32(init[b + 0u] != 0) | (u32(init[b + 1u]) << 1u) | (u32(init[b + 2u]) << 2u) | (u32(init[b + 8u] & 255) << 5u) | (u32(init[b + 7u]) << 19u);
+    u_t = u32(init[b + 10u] + 1) | (u32(init[b + 11u] + 1) << 6u) | (u32(init[b + 35u]) << 12u) | (u32(init[b + 36u]) << 20u) | (u32(init[b + 37u]) << 23u) | (u32(init[b + 9u]) << 24u) | (u32(init[b + 32u]) << 25u);
+    u_hpsh = u32(init[b + 5u]) | (u32(init[b + 6u]) << 16u);
+    u_fire = pk(init[b + 14u], init[b + 15u]);
+    u_tim = pk(init[b + 30u], init[b + 31u]);
+    u_m = pk(init[b + 33u], init[b + 34u]);
+    u_hdue = vec2<i32>(init[b + 16u], init[b + 17u]);
+    u_hit = hslot(init[b + 18u], init[b + 24u], init[b + 20u], init[b + 22u]) | (hslot(init[b + 19u], init[b + 25u], init[b + 21u], init[b + 23u]) << 16u);
+    // 12/13 goal and 28 serial are read from `init` on demand; 27 dead_f, 29 ovf, 38 path: debug-only, not simulated
+}
 
 fn load_state(i: u32, lanes: u32) {
-    u_alive = st_get(0u, i, lanes);
-    u_owner = st_get(1u, i, lanes);
-    u_ty = st_get(2u, i, lanes);
-    u_x = st_get(3u, i, lanes);
-    u_y = st_get(4u, i, lanes);
-    u_hp = st_get(5u, i, lanes);
-    u_sh = st_get(6u, i, lanes);
-    u_sp = st_get(7u, i, lanes);
-    u_hd = st_get(8u, i, lanes);
-    u_mode = st_get(9u, i, lanes);
-    u_tgt = st_get(10u, i, lanes);
-    u_auto = st_get(11u, i, lanes);
-    u_gx = st_get(12u, i, lanes);
-    u_gy = st_get(13u, i, lanes);
-    u_nfire = st_get(14u, i, lanes);
-    u_lock = st_get(15u, i, lanes);
-    u_hdue = vec2<i32>(st_get(16u, i, lanes), st_get(17u, i, lanes));
-    u_htgt = vec2<i32>(st_get(18u, i, lanes), st_get(19u, i, lanes));
-    u_hst = vec2<i32>(st_get(20u, i, lanes), st_get(21u, i, lanes));
-    u_hw = vec2<i32>(st_get(22u, i, lanes), st_get(23u, i, lanes));
-    u_hprev = vec2<i32>(st_get(24u, i, lanes), st_get(25u, i, lanes));
-    u_serial = st_get(26u, i, lanes);
-    u_ptimer = st_get(27u, i, lanes);
-    u_mtimer = st_get(28u, i, lanes);
-    u_moving = st_get(29u, i, lanes);
-    u_mx = st_get(30u, i, lanes);
-    u_my = st_get(31u, i, lanes);
-    u_rdir = st_get(32u, i, lanes);
-    u_rcnt = st_get(33u, i, lanes);
-    u_rinit = st_get(34u, i, lanes);
-    u_hsrc = NONE;
+    u_x = bitcast<i32>(state[0u * lanes + i]);
+    u_y = bitcast<i32>(state[1u * lanes + i]);
+    u_f = state[2u * lanes + i];
+    u_t = state[3u * lanes + i];
+    u_hpsh = state[4u * lanes + i];
+    u_fire = state[5u * lanes + i];
+    u_tim = state[6u * lanes + i];
+    u_m = state[7u * lanes + i];
+    u_hdue = bitcast<vec2<i32>>(vec2<u32>(state[8u * lanes + i], state[9u * lanes + i]));
+    u_hit = state[10u * lanes + i];
 }
 
 fn store_state(i: u32, lanes: u32) {
-    state[0u * lanes + i] = u_alive;
-    state[1u * lanes + i] = u_owner;
-    state[2u * lanes + i] = u_ty;
-    state[3u * lanes + i] = u_x;
-    state[4u * lanes + i] = u_y;
-    state[5u * lanes + i] = u_hp;
-    state[6u * lanes + i] = u_sh;
-    state[7u * lanes + i] = u_sp;
-    state[8u * lanes + i] = u_hd;
-    state[9u * lanes + i] = u_mode;
-    state[10u * lanes + i] = u_tgt;
-    state[11u * lanes + i] = u_auto;
-    state[12u * lanes + i] = u_gx;
-    state[13u * lanes + i] = u_gy;
-    state[14u * lanes + i] = u_nfire;
-    state[15u * lanes + i] = u_lock;
-    state[16u * lanes + i] = u_hdue.x;
-    state[17u * lanes + i] = u_hdue.y;
-    state[18u * lanes + i] = u_htgt.x;
-    state[19u * lanes + i] = u_htgt.y;
-    state[20u * lanes + i] = u_hst.x;
-    state[21u * lanes + i] = u_hst.y;
-    state[22u * lanes + i] = u_hw.x;
-    state[23u * lanes + i] = u_hw.y;
-    state[24u * lanes + i] = u_hprev.x;
-    state[25u * lanes + i] = u_hprev.y;
-    state[26u * lanes + i] = u_serial;
-    state[27u * lanes + i] = u_ptimer;
-    state[28u * lanes + i] = u_mtimer;
-    state[29u * lanes + i] = u_moving;
-    state[30u * lanes + i] = u_mx;
-    state[31u * lanes + i] = u_my;
-    state[32u * lanes + i] = u_rdir;
-    state[33u * lanes + i] = u_rcnt;
-    state[34u * lanes + i] = u_rinit;
+    state[0u * lanes + i] = bitcast<u32>(u_x);
+    state[1u * lanes + i] = bitcast<u32>(u_y);
+    state[2u * lanes + i] = u_f;
+    state[3u * lanes + i] = u_t;
+    state[4u * lanes + i] = u_hpsh;
+    state[5u * lanes + i] = u_fire;
+    state[6u * lanes + i] = u_tim;
+    state[7u * lanes + i] = u_m;
+    state[8u * lanes + i] = bitcast<u32>(u_hdue.x);
+    state[9u * lanes + i] = bitcast<u32>(u_hdue.y);
+    state[10u * lanes + i] = u_hit;
 }
 
 fn game_seed(game: u32, ep: i32) -> u32 {
@@ -877,15 +924,19 @@ fn game_seed(game: u32, ep: i32) -> u32 {
 // ---------------------------------------------------------------------------------------------------------------
 
 @compute @workgroup_size({{WG}})
-fn lite_l1(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3<u32>) {
-    let gl = li / N;
-    let j = li % N;
+fn lite_l1(@builtin(subgroup_id) gl: u32, @builtin(subgroup_invocation_id) j: u32, @builtin(subgroup_size) sgs: u32, @builtin(workgroup_id) wid: vec3<u32>) {
     gb = gl * N;
     let game = (wid.y * P.nx + wid.x) * G + gl;
     let in_batch = game < P.n_games;
     let lanes = P.n_games * N;
     let kmode = P.kmode != 0u;
-    var st = ST_OFF;
+    // static per-lane data from the template (same for every game and episode): team, flying, bounding box
+    let ty0 = init[j * UNIT_WORDS + 2u];
+    own1 = subgroupBallot(init[j * UNIT_WORDS + 1u] == 1).x;
+    flym = subgroupBallot(rf(ty0, R_FLYING) != 0).x;
+    let d0 = tdims(ty0);
+    s_dim[gb + j] = u32(d0.x) | (u32(d0.y) << 8u) | (u32(d0.z) << 16u) | (u32(d0.w) << 24u);
+    var st = ST_FROZEN; // padding games never run
     var gf = 0;
     var ep = 0;
     var sim = 0;
@@ -898,94 +949,77 @@ fn lite_l1(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid:
             if (st == ST_RUN) {
                 load_state(game * N + j, lanes);
                 s_pos[gb + j] = own_pos();
-                s_meta[gb + j] = own_meta();
+                s_meta[gb + j] = u_f;
             }
         }
     }
     var seed = game_seed(game, ep);
-    if (j == 0u) {
-        s_done[gl] = select(1u, 0u, in_batch);
-    }
-    if (li == 0u) {
-        s_stop = 0u;
-    }
-    workgroupBarrier();
+    am = subgroupBallot(st == ST_RUN && alive()).x;
+    subgroupBarrier();
     for (var it = 0u; it < P.iters; it++) {
-        // A: reads s_pos, s_meta; writes s_apos, s_ev
-        if (st == ST_RUN) {
-            let evw = lane_act(j, gf, seed);
-            s_apos[gb + j] = own_pos();
-            s_ev[gb + j] = evw;
-        } else if (st == ST_RESET) {
+        if (st == ST_FROZEN) {
+            break;
+        }
+        if (st == ST_RESET) {
             load_init(j);
             gf = 0;
             seed = game_seed(game, ep);
+            subgroupBarrier(); // the previous frame's react may still be reading s_pos / s_meta
+            s_pos[gb + j] = own_pos();
+            s_meta[gb + j] = u_f;
+            am = subgroupBallot(alive()).x;
+            subgroupBarrier();
+            st = ST_RUN;
+            continue;
         }
-        workgroupBarrier();
-        if (li == 0u) {
-            var all = 1u;
-            for (var g = 0u; g < G; g++) {
-                all &= s_done[g];
-            }
-            s_stop = all;
+        // A: reads s_pos, s_meta, s_dim; writes s_apos, s_ev
+        let evw = lane_act(j, gf, seed);
+        let sepn = P.sep_k != 0 && countOneBits(am & ~flym) >= 2u;
+        if (sepn) {
+            s_apos[gb + j] = own_pos();
         }
-        // S: reads s_apos, s_meta; writes s_pos
-        if (st == ST_RUN) {
+        if (evw != 0u) {
+            s_ev[gb + j] = evw;
+        }
+        let evm = subgroupBallot(evw != 0u).x;
+        subgroupBarrier();
+        // S: reads s_apos, s_dim
+        if (sepn) {
             let d = lane_sep(j);
             u_x += d.x;
             u_y += d.y;
         }
-        if (st == ST_RUN || st == ST_RESET) {
-            s_pos[gb + j] = own_pos();
+        // D: reads s_ev; writes own s_pos / s_meta (read again only after the barrier)
+        s_pos[gb + j] = own_pos();
+        if (evm != 0u) {
+            lane_damage(j, evm);
         }
-        if (workgroupUniformLoad(&s_stop) != 0u) {
-            break;
-        }
-        // D: reads s_ev; writes s_meta
-        if (st == ST_RUN) {
-            lane_damage(j);
-        }
-        if (st == ST_RUN || st == ST_RESET) {
-            s_meta[gb + j] = own_meta();
-        }
-        workgroupBarrier();
+        s_meta[gb + j] = u_f;
+        am = subgroupBallot(alive()).x;
+        let hm = subgroupBallot(alive() && m_hsrc(u_f) >= 0).x;
+        subgroupBarrier();
         // R: reads s_pos, s_meta
-        if (st == ST_RUN) {
-            u_auto = lane_react(j);
-            gf += 1;
-            sim += 1;
-            var c0 = 0;
-            var c1 = 0;
-            for (var q = 0u; q < N; q++) {
-                let m = s_meta[gb + q];
-                if (m_alive(m)) {
-                    if (m_owner(m) == 0) { c0 += 1; } else { c1 += 1; }
+        if (hm != 0u && P.retaliate != 0) {
+            set_aut(lane_react(j, hm));
+        }
+        gf += 1;
+        sim += 1;
+        let c0 = i32(countOneBits(am & ~own1));
+        let c1 = i32(countOneBits(am & own1));
+        if (c0 == 0 || c1 == 0 || gf >= P.max_frames) {
+            if (ep == 0) {
+                let o = game * 8u;
+                if (j == 0u) {
+                    atomicStore(&outb[o], gf);
+                    atomicStore(&outb[o + 1u], c0);
+                    atomicStore(&outb[o + 2u], c1);
+                }
+                if (alive()) {
+                    atomicAdd(&outb[o + 3u], i32(u_hpsh & 0xFFFFu));
                 }
             }
-            if (c0 == 0 || c1 == 0 || gf >= P.max_frames) {
-                if (ep == 0) {
-                    let o = game * 8u;
-                    if (j == 0u) {
-                        atomicStore(&outb[o], gf);
-                        atomicStore(&outb[o + 1u], c0);
-                        atomicStore(&outb[o + 2u], c1);
-                    }
-                    if (u_alive != 0) {
-                        atomicAdd(&outb[o + 3u], u_hp);
-                    }
-                }
-                ep += 1;
-                if (kmode) {
-                    st = ST_RESET;
-                } else {
-                    st = ST_FROZEN;
-                    if (j == 0u) {
-                        s_done[gl] = 1u;
-                    }
-                }
-            }
-        } else if (st == ST_RESET) {
-            st = ST_RUN;
+            ep += 1;
+            st = select(ST_FROZEN, ST_RESET, kmode);
         }
     }
     if (in_batch) {
@@ -1000,6 +1034,7 @@ fn lite_l1(@builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid:
             }
             atomicStore(&outb[game * 8u + 4u], ep);
             atomicAdd(&outb[game * 8u + 5u], sim);
+            atomicStore(&outb[game * 8u + 6u], i32(sgs));
         }
     }
 }

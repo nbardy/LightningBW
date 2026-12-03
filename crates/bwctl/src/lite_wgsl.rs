@@ -11,7 +11,10 @@ use std::time::Instant;
 
 const SRC: &str = include_str!("../../bw-lite/gpu/lite_l1.wgsl");
 /// persisted words per lane in K-step mode (`NS` in the shader)
-const STATE_WORDS: u64 = 35;
+const STATE_WORDS: u64 = 11;
+/// `bw_lite::TypeRow` words, and the shader's padded uniform row (scalars, then each weapon padded to 16 words)
+const ROW_WORDS: usize = 46;
+const UROW_WORDS: usize = 48;
 const OUT_WORDS: usize = 8;
 const VERIFY: usize = 512;
 const SEED_BASE: u32 = 1;
@@ -26,6 +29,7 @@ pub(crate) struct Gpu {
     pub q: wgpu::Queue,
     pub name: String,
     pub limits: wgpu::Limits,
+    pub features: wgpu::Features,
 }
 
 pub(crate) fn gpu() -> Result<Gpu> {
@@ -34,16 +38,22 @@ pub(crate) fn gpu() -> Result<Gpu> {
     let limits = ad.limits();
     let mut desc = wgpu::DeviceDescriptor::default();
     desc.required_limits = limits.clone();
+    // the lite-wgsl kernel needs subgroup ballots and barriers (one game = one 32-lane subgroup)
+    desc.required_features = ad.features() & (wgpu::Features::SUBGROUP | wgpu::Features::SUBGROUP_BARRIER);
+    let features = desc.required_features;
     let (dev, q) = pollster::block_on(ad.request_device(&desc))?;
-    Ok(Gpu { dev, q, name: ad.get_info().name, limits })
+    Ok(Gpu { dev, q, name: ad.get_info().name, limits, features })
 }
 
 impl Gpu {
     /// WGSL compute pipeline with auto layout. Runtime bounds checks are off: every index in our kernels is in range by
-    /// construction (host-validated types/lanes), and the clamps cost ALU in the hot loops.
+    /// construction (host-validated types/lanes), and the clamps cost ALU in the hot loops. Workgroup memory is not
+    /// zero-initialised: every kernel here writes each shared slot before reading it, and the zero fill (plus its
+    /// barrier) is a per-workgroup cost that K-step dispatches pay every K frames.
     pub fn pipeline(&self, src: &str, entry: &str) -> wgpu::ComputePipeline {
         let sm = unsafe { self.dev.create_shader_module_trusted(wgpu::ShaderModuleDescriptor { label: Some(entry), source: wgpu::ShaderSource::Wgsl(src.into()) }, wgpu::ShaderRuntimeChecks::unchecked()) };
-        self.dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: &sm, entry_point: Some(entry), compilation_options: Default::default(), cache: None })
+        let compilation_options = wgpu::PipelineCompilationOptions { zero_initialize_workgroup_memory: false, ..Default::default() };
+        self.dev.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: &sm, entry_point: Some(entry), compilation_options, cache: None })
     }
 
     pub fn upload(&self, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -97,10 +107,9 @@ pub(crate) fn grid(n: u32) -> (u32, u32) {
     (nx, n.div_ceil(nx))
 }
 
-/// Workgroup (SRAM) bytes of the kernel for `g` games: s_pos, s_apos, s_meta, s_ev (32 u32 each per game),
-/// s_done (1 u32 per game), s_stop.
+/// Workgroup (SRAM) bytes of the kernel for `g` games: s_pos, s_apos, s_meta, s_ev, s_dim (32 u32 each per game).
 pub fn smem_bytes(g: u32) -> u32 {
-    4 * 32 * 4 * g + 4 * g + 4
+    5 * 32 * 4 * g
 }
 
 struct Scen {
@@ -120,19 +129,53 @@ fn scenario(dir: &std::path::PathBuf, map: &std::path::PathBuf, name: &str, thet
     let th = lite::parse_theta(theta);
     let inits = lite::initial(&t, &l);
     let init = lite::make_game(&inits, &types, 0).u;
-    // the shader's packed fields: owner 1 bit, type 3 bits, speed 13 bits, pixel coordinates 16 bits signed
-    for u in init.iter().filter(|u| u.alive != 0) {
-        ensure!(u.owner == 0 || u.owner == 1, "owner {} does not fit the 1-bit meta field", u.owner);
-        ensure!((0..8).contains(&u.ty), "type {} does not fit the 3-bit meta field", u.ty);
-        ensure!((u.x >> 8).abs() < 30000 && (u.y >> 8).abs() < 30000, "position does not fit 16-bit pixels");
+    // The shader's packed lane registers (see `lite_l1.wgsl`). Each bound below keeps every value the episode can
+    // produce inside its field: frames < 16384 and weapon timings < 8192 keep nfire/lock in i16; hp and shields only
+    // fall; speed is clamped to top (or top * walk_pct / 100).
+    ensure!(micro::MAX_FRAMES <= 16384, "max_frames {} does not fit the i16 frame fields", micro::MAX_FRAMES);
+    let px16 = |v: i32| v.abs() < 30000;
+    let i16ok = |v: i32| v.abs() < 8192;
+    let lane = |v: i32| (-1..32).contains(&v);
+    for u in init.iter() {
+        ensure!((0..8).contains(&u.ty), "type {} does not fit the 3-bit field", u.ty);
+        ensure!(u.alive == 0 || u.alive == 1, "alive {}", u.alive);
+        if u.alive == 0 {
+            continue;
+        }
+        ensure!(u.owner == 0 || u.owner == 1, "owner {} does not fit the 1-bit field", u.owner);
+        ensure!(px16(u.x >> 8) && px16(u.y >> 8) && px16(u.mx) && px16(u.my) && px16(u.gx) && px16(u.gy), "position does not fit 16-bit pixels");
+        ensure!((0..65536).contains(&u.hp) && (0..65536).contains(&u.sh), "hp/shield {} {} does not fit 16 bits", u.hp, u.sh);
+        ensure!((0..8192).contains(&u.sp) && (0..256).contains(&u.hd), "speed/heading out of range");
+        ensure!([u.mode, u.moving, u.rinit].iter().all(|v| *v == 0 || *v == 1) && (0..8).contains(&u.rcnt) && (0..256).contains(&u.rdir), "mode/moving/repulse state out of range");
+        ensure!(lane(u.tgt) && lane(u.auto) && u.htgt.iter().chain(&u.hprev).all(|v| lane(*v)), "lane reference out of range");
+        ensure!(u.hst.iter().all(|v| (0..4).contains(v)) && u.hw.iter().all(|v| *v == 0 || *v == 1), "pending hit stage/weapon out of range");
+        ensure!(i16ok(u.nfire) && i16ok(u.lock) && i16ok(u.ptimer) && i16ok(u.mtimer), "timers do not fit i16");
     }
     for r in lt.rows.iter() {
-        ensure!(r.top < 8192, "top speed {} does not fit the 13-bit meta field", r.top);
+        ensure!(r.top * th.walk_pct.max(100) / 100 < 8192 && th.walk_pct >= 0, "top speed {} does not fit the 13-bit field", r.top);
+        ensure!(r.hp < 65536 && r.shield < 65536, "hp/shield does not fit 16 bits");
+        ensure!([r.dl, r.du, r.dr, r.dd].iter().all(|d| (0..256).contains(d)), "unit box does not fit 8-bit dims");
+        for w in r.w.iter() {
+            ensure!((0..8192).contains(&w.cooldown) && (0..8192).contains(&w.t_lock), "weapon timing does not fit i16 frames");
+        }
     }
-    let mut tabs = bytes(std::slice::from_ref(&lt)).to_vec();
-    let dir_flat: Vec<i32> = DIRECTION_TABLE.iter().flatten().copied().collect();
-    tabs.extend_from_slice(bytes(&dir_flat));
-    tabs.extend_from_slice(bytes(&TAN_TABLE));
+    // uniform tables: rows padded to 48 words, then the direction table (x, y pairs) and the atan table
+    let words: Vec<i32> = bytes(std::slice::from_ref(&lt)).chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect();
+    ensure!(words.len() == bw_lite::MAXT * ROW_WORDS && bw_lite::MAXT == 8, "Tables layout changed: {} words", words.len());
+    let mut tab: Vec<i32> = Vec::with_capacity(8 * UROW_WORDS + 512 + 64);
+    // the weapon pad words carry two per-type values the kernel would otherwise divide for every frame:
+    // word 31 = walking speed top * walk_pct / 100, word 47 = turn limit (turn for walkers, turn * fly_turn8 / 8)
+    for r in words.chunks_exact(ROW_WORDS) {
+        let (top, turn, mtype) = (r[7], r[9], r[10]);
+        tab.extend_from_slice(&r[..16]);
+        tab.extend_from_slice(&r[16..31]);
+        tab.push(top * th.walk_pct / 100);
+        tab.extend_from_slice(&r[31..46]);
+        tab.push(if mtype == 2 { turn } else { turn * th.fly_turn8 / 8 });
+    }
+    tab.extend(DIRECTION_TABLE.iter().flatten().copied());
+    tab.extend(TAN_TABLE.iter().map(|&v| v as i32));
+    let tabs = bytes(&tab).to_vec();
     let seeds: Vec<u32> = (0..VERIFY as u32).map(|i| SEED_BASE + i).collect();
     let refs = lite::par(&seeds, |s| lite::run_lite(&lt, &th, &inits, &types, s));
     Ok(Scen { name: name.to_string(), th, tabs, init, refs })
@@ -154,7 +197,7 @@ fn run_one(gpu: &Gpu, pipe: &wgpu::ComputePipeline, sc: &Scen, batch: u32, gpw: 
     let mut params: [i32; 28] = [0; 28];
     params[..8].copy_from_slice(&[batch as i32, max_frames, SEED_BASE as i32, iters as i32, kmode as i32, nx as i32, 0, 0]);
     params[8..27].copy_from_slice(&[th.sep_k, th.air_k, th.dmg_off, th.fly_off, th.fly_turn8, th.miss, th.retaliate, th.walk_pct, th.block, th.block_slack, th.bounce_first, th.bounce_off, th.hit_margin, th.aoe, th.aoe_r, th.halt_range, th.auto_latest, th.hyst, th.box_find]);
-    let b_tab = gpu.storage(&sc.tabs);
+    let b_tab = gpu.upload(&sc.tabs, wgpu::BufferUsages::UNIFORM);
     let b_par = gpu.upload(bytes(&params), wgpu::BufferUsages::UNIFORM);
     let b_init = gpu.storage(bytes(&sc.init));
     let lanes = batch as u64 * N as u64;
@@ -174,6 +217,8 @@ fn run_one(gpu: &Gpu, pipe: &wgpu::ComputePipeline, sc: &Scen, batch: u32, gpw: 
     gpu.run(pipe, &bg, (nx, ny), vd);
     let out = gpu.read_i32(&b_out);
     let nv = (batch as usize).min(VERIFY);
+    // the kernel maps one game onto one subgroup and writes the subgroup size it ran with
+    ensure!(out.chunks_exact(OUT_WORDS).take(nv).all(|c| c[6] == 32), "kernel needs 32-lane subgroups, got {}", out[6]);
     let mut ok = 0;
     let mut shown = 0;
     for gi in 0..nv {
@@ -212,6 +257,7 @@ fn run_one(gpu: &Gpu, pipe: &wgpu::ComputePipeline, sc: &Scen, batch: u32, gpw: 
 pub fn run(dir: &std::path::PathBuf, map: &std::path::PathBuf, scenarios: &str, batch: u32, reps: u32, gpw: u32, k: u32, sweep: bool, theta: &str, label: &str) -> Result<bool> {
     ensure!(matches!(gpw, 1 | 2 | 4), "--gpw must be 1, 2 or 4");
     let gpu = gpu()?;
+    ensure!(gpu.features.contains(wgpu::Features::SUBGROUP | wgpu::Features::SUBGROUP_BARRIER), "adapter lacks SUBGROUP + SUBGROUP_BARRIER");
     println!("adapter: {}  [{label}]  (old rust-gpu kernel: {} B/game workgroup memory)", gpu.name, 2 * N * std::mem::size_of::<Unit>() + N * 2 * std::mem::size_of::<bw_lite::Ev>());
     let scs: Vec<Scen> = scenarios.split(',').filter(|s| !s.is_empty()).map(|s| scenario(dir, map, s, theta)).collect::<Result<_>>()?;
     let gs: Vec<u32> = if sweep { vec![1, 2, 4] } else { vec![gpw] };
