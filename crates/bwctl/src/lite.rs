@@ -73,6 +73,8 @@ pub struct Outcome {
     pub surv: [i32; 2],
     /// hp / max hp of each survivor
     pub hp_frac: Vec<f64>,
+    /// survivor hp sum, fp8 (both sides)
+    pub hp: i32,
 }
 
 pub fn run_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u32) -> Outcome {
@@ -86,23 +88,27 @@ pub fn run_lite(t: &Tables, th: &Theta, inits: &[Init], types: &[usize], seed: u
         }
     }
     let mut hp_frac = Vec::new();
+    let mut hp = 0;
     for u in g.u.iter().take(N) {
         if u.alive != 0 {
             hp_frac.push(u.hp as f64 / t.rows[u.ty as usize].hp as f64);
+            hp += u.hp;
         }
     }
-    Outcome { frames: f, surv: [g.count(0), g.count(1)], hp_frac }
+    Outcome { frames: f, surv: [g.count(0), g.count(1)], hp_frac, hp }
 }
 
 pub fn run_exact(d: &bw_data::GameData, t: &bw_sim::tables::Tables<'_>, l: &micro::Loaded, seed: u32) -> Outcome {
     let r = micro::play(t, l, seed, false);
     let mut hp_frac = Vec::new();
+    let mut hp_sum = 0;
     for p in 0..2 {
         for &(ty, hp) in &r.surv[p] {
             hp_frac.push(hp as f64 / d.units[ty as usize].hitpoints as f64);
+            hp_sum += hp;
         }
     }
-    Outcome { frames: r.frames, surv: r.survivors, hp_frac }
+    Outcome { frames: r.frames, surv: r.survivors, hp_frac, hp: hp_sum }
 }
 
 pub(crate) fn par<T: Send, F: Fn(u32) -> T + Sync>(seeds: &[u32], f: F) -> Vec<T> {

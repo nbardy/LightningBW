@@ -4,10 +4,12 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 mod econ;
+mod gpu_probe;
 mod l2;
 mod lite;
 mod lite_gpu;
 mod lite_tables;
+mod lite_wgsl;
 mod micro;
 mod replay;
 
@@ -215,6 +217,38 @@ enum Cmd {
         #[arg(long, default_value = micro::MAP)]
         map: PathBuf,
     },
+    /// BW-lite L1 as a native WGSL kernel: bit-exact check against the CPU reference, then game-frames/s.
+    LiteWgsl {
+        /// comma-separated: wraith_muta, mvz
+        #[arg(long, default_value = "wraith_muta,mvz")]
+        scenario: String,
+        #[arg(long, default_value_t = 4096)]
+        batch: u32,
+        /// timed dispatches (0 = 5 full episodes, or 4 * 2000 / k K-frame steps)
+        #[arg(long, default_value_t = 0)]
+        reps: u32,
+        /// games per workgroup (workgroup size 32 * gpw): 1, 2 or 4
+        #[arg(long, default_value_t = 1)]
+        gpw: u32,
+        /// 0 = whole episodes per dispatch; K > 0 = K frames per dispatch, state persisted, finished games reset
+        #[arg(long, default_value_t = 0)]
+        k: u32,
+        /// sweep batch 1024, 4096, 16384, 32768 x gpw 1, 2, 4
+        #[arg(long)]
+        sweep: bool,
+        #[arg(long, default_value = "")]
+        theta: String,
+        /// free text recorded next to the number, e.g. "contended: other job holds 50% GPU"
+        #[arg(long, default_value = "unlabeled")]
+        label: String,
+        #[arg(long, default_value = micro::MAP)]
+        map: PathBuf,
+    },
+    /// GPU memory-hierarchy probe (native WGSL): pointer-chase latency/throughput 4 KB..64 MB, workgroup-memory occupancy.
+    GpuProbe {
+        #[arg(long, default_value = "unlabeled")]
+        label: String,
+    },
     /// Run the placeholder step kernel on the GPU and report throughput.
     Bench {
         #[arg(long, default_value_t = 1024)]
@@ -261,6 +295,13 @@ fn main() -> Result<()> {
         Cmd::LiteDmg { seeds, map } => lite::dmg_audit(&cli.data_dir, &map, seeds),
         Cmd::LiteCurve { scenario, seeds, every, theta, map } => lite::curve(&cli.data_dir, &map, &scenario, seeds, every, &theta),
         Cmd::LiteGpu { scenario, batch, reps, theta, msl, label, map } => lite_gpu::run(&cli.data_dir, &map, &scenario, batch, &msl, reps, &theta, &label),
+        Cmd::LiteWgsl { scenario, batch, reps, gpw, k, sweep, theta, label, map } => {
+            if !lite_wgsl::run(&cli.data_dir, &map, &scenario, batch, reps, gpw, k, sweep, &theta, &label)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Cmd::GpuProbe { label } => gpu_probe::run(&label),
         Cmd::TraceDiff { a, b } => {
             if !micro::trace_diff(&a, &b)? {
                 std::process::exit(1);
