@@ -73,12 +73,12 @@ fp8 (13 bits), |pixel| < 30000.
 |---|---|
 | `cargo build --release -p bwctl` | **clean** (via `agent-build --light`) |
 | naga 30.0.1 validation + MSL lowering, gpw 1/2/4, and both probe shaders | **pass** (`naga lite_l1_gN.wgsl out.metal`, after `{{G}}` / `{{WG}}` substitution) |
-| bit-exact parity vs `lite::run_lite` (frames, surv0, surv1, survivor hp) on wraith_muta + mvz | **not run: GPU slot held** (see below) |
-| throughput | **not measured: GPU slot held** |
+| bit-exact parity vs `lite::run_lite` (frames, surv0, surv1, survivor hp) on wraith_muta + mvz | **PASS 512/512 on both**, full-episode gpw 1 and K=8 gpw 4 |
+| throughput | only a small contended run (section 5); the exclusive sweep has not run yet |
 
 GPU availability: during this session `agent-build --status` showed the GPU budget at 100% of 100%. Two other projects
 each held 50% for 60+ minutes, with 120 and 420 minute limits, and hardware was at 100% device utilisation. A
-`--gpu-burst --max-wait 5` parity attempt queued behind them (result in section 5).
+`--gpu-burst --max-wait 5` parity run got the GPU after 3m58s, still shared with those jobs (result in section 5).
 
 ## 4. Commands (ready to run, from the worktree root, after the build)
 
@@ -110,4 +110,17 @@ mean episode length, and SRAM bytes per workgroup and per game. A parity failure
 
 ## 5. Measured numbers
 
-(filled in from the runs; see below)
+Apple M4, 2026-12-03. The burst ran while two other jobs held 50% of the GPU each, with device utilisation at 100%.
+**These are contended numbers at batch 1024 only and are not the kernel's throughput.** 1024 games is about 1 K
+simdgroups across 10 cores, far below saturation, and the GPU was shared. Do not compare them with an exclusive run.
+
+| scenario | batch | gpw | k | parity | game-frames/s (contended) | mean episode |
+|---|---|---|---|---|---|---|
+| wraith_muta | 1024 | 1 | 0 | 512/512 | 2.58e6 | 453 fr |
+| mvz | 1024 | 1 | 0 | 512/512 | 1.81e6 | 159 fr |
+| wraith_muta | 1024 | 4 | 8 | 512/512 | 2.50e6 | 453 fr |
+| mvz | 1024 | 4 | 8 | 512/512 | 1.54e6 | 159 fr |
+
+Still to run, both need an exclusive GPU slot (commands in section 4):
+- `lite-wgsl --sweep` and `--sweep --k 8`, for the headline numbers against the 200M-400M target;
+- `gpu-probe`.
