@@ -676,6 +676,12 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
     let tile_y = pos.y as u32 / 32;
     let base = tile_x.wrapping_add(tile_y.wrapping_mul(w));
     let vmask8 = visibility_mask as u8;
+    #[cfg(feature = "skip")]
+    {
+        reveal_sight_cached(g, &node, sight_vals, tile_x, tile_y, base, w, h, range as u32, height_mask, vm8, required_tile_mask, in_air, vmask8);
+        return;
+    }
+    #[allow(unreachable_code)]
     if !in_air {
         let mut index = 0u32;
         let mut end = sight_vals.min_mask_size as u32;
@@ -686,10 +692,6 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
                 let ti = base.wrapping_add(cur.relative_tile_index as u32);
                 let old_vis = g.get_at(map::tile_visible, 0u32, ti);
                 let vis = old_vis & vmask8;
-                #[cfg(feature = "skip")]
-                if vis != old_vis {
-                    g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-                }
                 let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
                 g.set_at(map::tile_visible, 0u32, ti, vis);
                 g.set_at(map::tile_explored, 0u32, ti, exp);
@@ -709,10 +711,6 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
                     let ti = base.wrapping_add(cur.relative_tile_index as u32);
                     let old_vis = g.get_at(map::tile_visible, 0u32, ti);
                     let vis = old_vis & vmask8;
-                    #[cfg(feature = "skip")]
-                    if vis != old_vis {
-                        g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-                    }
                     let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
                     g.set_at(map::tile_visible, 0u32, ti, vis);
                     g.set_at(map::tile_explored, 0u32, ti, exp);
@@ -738,14 +736,94 @@ pub fn reveal_sight_at<M: Mem>(g: &mut GameState<'_, M>, pos: Xy, range: i32, re
             let ti = base.wrapping_add(cur.relative_tile_index as u32);
             let old_vis = g.get_at(map::tile_visible, 0u32, ti);
             let vis = old_vis & vmask8;
-            #[cfg(feature = "skip")]
-            if vis != old_vis {
-                g.skip.tv_epoch = g.skip.tv_epoch.wrapping_add(1); // skip.rs: fog changed under some sprite
-            }
             let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
             g.set_at(map::tile_visible, 0u32, ti, vis);
             g.set_at(map::tile_explored, 0u32, ti, exp);
         }
+    }
+}
+
+/// `skip`: `reveal_sight_at` from a cache of the tiles it touches. Exact: the propagation never depends on
+/// the fog. A written node stores `flags << 16 | explored << 8 | visible` with both fog bytes already ANDed with
+/// `!reveal_to`, so under `required_tile_mask = height_mask << 16 | reveal_to << 8 | reveal_to` only the static
+/// height bits of `tile_flags` survive (play changes only occupied / creep bits); an unwritten node holds 0xff,
+/// which blocks iff `reveal_to & 0xff != 0`. So the tile list is a function of (tile, range, air, height_mask,
+/// reveal_to != 0) and the map; applying the same ANDs to the same tiles in the same order gives the same state.
+#[cfg(feature = "skip")]
+#[allow(clippy::too_many_arguments)]
+fn reveal_sight_cached<M: Mem>(
+    g: &mut GameState<'_, M>, node: &dyn Fn(u32) -> MaskNode, sight_vals: crate::tables::SightRow, tile_x: u32, tile_y: u32, base: u32, w: u32,
+    h: u32, range: u32, height_mask: u32, vm8: u32, required_tile_mask: u32, in_air: bool, vmask8: u8,
+) {
+    // the lists are valid for one (tables, map size, terrain height plane): `sync_vision` drops them otherwise
+    crate::skip::sync_vision(g, w, h);
+    let key = (tile_x, tile_y, range | (in_air as u32) << 16 | (height_mask >> 8) << 17 | ((vm8 != 0) as u32) << 24);
+    let (start, len) = match g.skip.vision.get(&key) {
+        Some(&v) => v,
+        None => {
+            if g.skip.vision_tiles.len() > (1 << 22) {
+                g.skip.vision.clear();
+                g.skip.vision_tiles.clear();
+            }
+            let start = g.skip.vision_tiles.len() as u32;
+            let mut out = core::mem::take(&mut g.skip.vision_tiles);
+            if !in_air {
+                let mut vp = [0u32; 625];
+                let mut index = 0u32;
+                let mut end = sight_vals.min_mask_size as u32;
+                while index != end {
+                    let cur = node(index);
+                    vp_set(&mut vp, index, 0xff);
+                    if tile_x.wrapping_add(cur.x as u32) < w && tile_y.wrapping_add(cur.y as u32) < h {
+                        let ti = base.wrapping_add(cur.relative_tile_index as u32);
+                        out.push(ti as u16);
+                        vp_set(&mut vp, index, (g.get_at(map::tile_flags, 0u32, ti) as u32) << 16);
+                    }
+                    index += 1;
+                }
+                end = end.wrapping_add(sight_vals.ext_masked_count as u32);
+                while index != end {
+                    let cur = node(index);
+                    vp_set(&mut vp, index, 0xff);
+                    if tile_x.wrapping_add(cur.x as u32) < w && tile_y.wrapping_add(cur.y as u32) < h {
+                        let blocked = vp_get(&vp, cur.prev) & required_tile_mask != 0
+                            && (cur.prev2 == u32::MAX || vp_get(&vp, cur.prev2) & required_tile_mask != 0);
+                        if !blocked {
+                            let ti = base.wrapping_add(cur.relative_tile_index as u32);
+                            out.push(ti as u16);
+                            vp_set(&mut vp, index, (g.get_at(map::tile_flags, 0u32, ti) as u32) << 16);
+                        }
+                    }
+                    index += 1;
+                }
+            } else {
+                let mut i = 0u32;
+                let end = sight_vals.ext_masked_count as u32;
+                while i != end {
+                    let cur = node(i);
+                    i += 1;
+                    if tile_x.wrapping_add(cur.x as u32) >= w || tile_y.wrapping_add(cur.y as u32) >= h {
+                        continue;
+                    }
+                    out.push(base.wrapping_add(cur.relative_tile_index as u32) as u16);
+                }
+            }
+            let len = out.len() as u32 - start;
+            g.skip.vision_tiles = out;
+            g.skip.vision.insert(key, (start, len));
+            (start, len)
+        }
+    };
+    let mut k = start as usize;
+    let end = k + len as usize;
+    while k < end {
+        let ti = g.skip.vision_tiles[k] as u32;
+        let old_vis = g.get_at(map::tile_visible, 0u32, ti);
+        let vis = old_vis & vmask8;
+        let exp = g.get_at(map::tile_explored, 0u32, ti) & vmask8;
+        g.set_at(map::tile_visible, 0u32, ti, vis);
+        g.set_at(map::tile_explored, 0u32, ti, exp);
+        k += 1;
     }
 }
 

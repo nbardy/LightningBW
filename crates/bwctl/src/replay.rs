@@ -61,7 +61,7 @@ pub fn load(a: &Assets, t: &Tables<'_>, races: &str) -> Result<(Vec<u32>, [i32; 
     if g.failed() {
         bail!("sim error during load: code {} arg {}", g.get(game::error, 0u32), g.get(game::error_arg, 0u32));
     }
-    Ok((g.mem.buf.to_vec(), slot))
+    Ok((g.mem.words().to_vec(), slot))
 }
 
 pub struct Cmd {
@@ -263,7 +263,7 @@ pub struct Outcome {
 /// per-frame hashing, pure speed). `dump` = (first, last) frames to text-dump into the string.
 pub fn run(t: &Tables<'_>, snap: &[u32], cmds: &[Cmd], frames: i32, seed: u32, golden: Option<&[[u32; 12]]>, mut dump: Option<(i32, i32, &mut String)>) -> Outcome {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(snap);
+    g.mem.words_mut().copy_from_slice(snap);
     g.sc = Scratch::default(); // bench.cpp reset(): fresh Bot / action_state
     g.set0(game::lcg_rand_state, seed);
     let mut o = Outcome { frames: 0, secs: 0.0, diverged: None, error: None, final_words: [0; 12] };

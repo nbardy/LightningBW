@@ -45,15 +45,26 @@ pub const fn list(f: Fld<u16>, slot: u32) -> List {
     List { f, slot }
 }
 
+#[cfg(feature = "std")]
+impl<'t> GameState<'t, CpuMem> {
+    /// Replace the game with `snap` and reseed it (bench.cpp `Slot::reset`). A reused `GameState` then replays
+    /// exactly like a fresh one: `words_mut` renews the memory generation, so the skip caches revalidate.
+    pub fn restore(&mut self, snap: &[u32], seed: u32) {
+        self.mem.words_mut().copy_from_slice(snap);
+        self.sc = Scratch::default();
+        self.set0(game::lcg_rand_state, seed);
+    }
+}
+
 impl<'t, M: Mem> GameState<'t, M> {
     pub fn new(mem: M, t: &'t Tables<'t>) -> Self {
         GameState { mem, t, sc: Scratch::default(), #[cfg(feature = "skip")] skip: crate::skip::SkipCache::new() }
     }
 
-    /// Word address of record `slot` of field `f` (wrapping: tables with `first > 0` have a base below zero).
+    /// First word of record `slot` of field `f`'s table (wrapping: tables with `first > 0` have a base below zero).
     #[inline(always)]
-    fn addr<T>(f: Fld<T>, slot: u32) -> u32 {
-        f.base.wrapping_add(slot.wrapping_mul(f.stride)).wrapping_add(f.off)
+    fn rec<T>(f: Fld<T>, slot: u32) -> u32 {
+        f.base.wrapping_add(slot.wrapping_mul(f.stride))
     }
     /// Singleton-table (`layout::game`) scalar.
     #[inline(always)]
@@ -66,35 +77,38 @@ impl<'t, M: Mem> GameState<'t, M> {
     }
     #[inline(always)]
     pub fn get<T: Word>(&self, f: Fld<T>, slot: impl Into<u32>) -> T {
-        T::from_w(self.mem.rd(Self::addr(f, slot.into())))
+        T::from_w(self.mem.rd2(Self::rec(f, slot.into()), f.off))
     }
     #[inline(always)]
     pub fn set<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, v: T) {
-        self.mem.wr(Self::addr(f, slot.into()), v.to_w())
+        let slot = slot.into();
+        #[cfg(feature = "skip")]
+        self.skip.unit_written(f.base, slot);
+        self.mem.wr2(Self::rec(f, slot), f.off, v.to_w())
     }
     /// Element `i` of an array field (packed `32 / T::BITS` per word).
     #[inline(always)]
     pub fn get_at<T: Word>(&self, f: Fld<T>, slot: impl Into<u32>, i: u32) -> T {
-        let per = 32 / T::BITS;
-        let w = Self::addr(f, slot.into()).wrapping_add(i / per);
-        if per == 1 {
-            T::from_w(self.mem.rd(w))
+        let r = Self::rec(f, slot.into());
+        if T::BITS == 32 {
+            T::from_w(self.mem.rd2(r, f.off.wrapping_add(i)))
         } else {
-            let sh = (i % per) * T::BITS;
-            T::from_w((self.mem.rd(w) >> sh) & ((1u32 << T::BITS) - 1))
+            T::from_w(self.mem.rd_sub(r, f.off, i, T::BITS))
         }
     }
     #[inline(always)]
     pub fn set_at<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, i: u32, v: T) {
-        let per = 32 / T::BITS;
-        let w = Self::addr(f, slot.into()).wrapping_add(i / per);
-        if per == 1 {
-            self.mem.wr(w, v.to_w())
+        let slot = slot.into();
+        #[cfg(feature = "skip")]
+        {
+            self.skip.unit_written(f.base, slot);
+            crate::skip::tile_written(self, f.base, f.off, i, v.to_w());
+        }
+        let r = Self::rec(f, slot);
+        if T::BITS == 32 {
+            self.mem.wr2(r, f.off.wrapping_add(i), v.to_w())
         } else {
-            let sh = (i % per) * T::BITS;
-            let m = ((1u32 << T::BITS) - 1) << sh;
-            let old = self.mem.rd(w);
-            self.mem.wr(w, (old & !m) | ((v.to_w() << sh) & m));
+            self.mem.wr_sub(r, f.off, i, T::BITS, v.to_w())
         }
     }
     /// `[i32; 2]` field as `Xy` (positions, targets; fp8 fields give raw fp8).
@@ -131,11 +145,13 @@ impl<'t, M: Mem> GameState<'t, M> {
             word |= (v.to_w() & if T::BITS == 32 { u32::MAX } else { (1u32 << T::BITS) - 1 }) << (k * T::BITS);
             k += 1;
         }
+        #[cfg(feature = "skip")]
+        self.skip.filled(f.base, f.off, slot.into());
         let full = n / per;
-        let base = Self::addr(f, slot.into());
+        let base = Self::rec(f, slot.into());
         let mut i = 0;
         while i < full {
-            self.mem.wr(base + i, word);
+            self.mem.wr2(base, f.off + i, word);
             i += 1;
         }
         let mut j = full * per;

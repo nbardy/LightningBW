@@ -213,6 +213,9 @@ pub struct MapView<'a> {
     pub player_race: &'a [u8; 12],
     #[cfg(not(feature = "gpu"))]
     pub player_force: &'a [u8; 12],
+    /// `skip`: per-map contour buckets for the short-path terrain scan (pathfinding::ContourIndex); None = scan.
+    #[cfg(feature = "skip")]
+    pub contour_index: Option<&'a crate::pathfinding::ContourIndex>,
 }
 
 #[cfg(all(feature = "std", not(feature = "blob_tables")))]
@@ -233,6 +236,11 @@ impl<'a> MapView<'a> {
         self.maskdat = Tab::new(&g.maskdat);
         self.unit_air_strength = Tab::new(&g.unit_air_strength);
         self.unit_ground_strength = Tab::new(&g.unit_ground_strength);
+        // an index describes the contours it was built from; these are new ones
+        #[cfg(feature = "skip")]
+        {
+            self.contour_index = None;
+        }
         self
     }
 }
@@ -327,6 +335,8 @@ impl<'a> Tables<'a> {
                 player_race: &[0; 12],
                 #[cfg(not(feature = "gpu"))]
                 player_force: &[0; 12],
+                #[cfg(feature = "skip")]
+                contour_index: None,
             },
         }
     }

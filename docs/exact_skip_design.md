@@ -74,13 +74,17 @@ predictable-idle time is an upper bound. Corrected, it is about 10-13% of an uni
   count is the busiest lane's count. On a 32-game tile (tt + tz + zz + tp + pt + zp) that is 3,127,584 trips down to
   1,085,719 (**2.9x fewer**; 3.6x on tt only). But each remaining trip is a divergent mover, so time is bounded as on CPU.
 
-## Implemented (`--features skip`; off by default and in the rust-gpu build)
+## Implemented (`--features skip`; default in bwctl, off in the rust-gpu build)
 
-1. `skip.rs` `update_unit_sprite`: a per-unit key, kept outside the hashed state in `GameState::skip`. The fog
-   epoch is bumped whenever a `tile_visible` byte changes (in all three `reveal_sight_at` loops and at the fog
-   reset). Proof in the function doc.
+1. `skip.rs` `update_unit_sprite`: a per-unit key, kept outside the hashed state in `GameState::skip`. Fog changes are
+   stamped per strip of 16 tiles; the key holds the tiles it read and the pixel window that selects them.
 2. `iscript_execute_sprite`: when an image has no cloak or warp modifier and `wait != 0`, the loop does
    `wait -= 1; continue`. That is exactly the first branch of `iscript_execute`.
+3. `skip.rs` `tick_dormant`: whole-unit sleep for neutral and idle units. No lazy timers: the three countdowns are
+   still written every frame, so the hashed state is identical.
+
+Caches follow typed writes, the memory generation and the tables address (module doc of `skip.rs`). Current numbers
+are in `docs/exact_cpu_turbo_report.md`; the measurements below are from the first two skips only.
 
 Verification: `replay-cmds` (golden hash compared every frame) MATCHes on **all 33 recordings** (tt 1-12,
 tz 1-12, zz 1-3, tp 1-3, pt 1, zp 1, pp 1), and micro `--check-seeds` gives 64/64 for wraith_muta and 64/64 for mvz.

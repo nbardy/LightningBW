@@ -105,17 +105,38 @@ fn edge_remove<M: Mem>(g: &mut GameState<'_, M>, a: Axis, u: UnitId, v: i32) {
     }
     edge_erase(g, a, i);
 }
+/// `find_edge(a, u, v)` with a position hint (`skip`). `other` is the value of `u`'s other edge on this axis. When
+/// `other != v`, `(u, v)` is the only entry of `u` with value `v`, and `find_edge` returns exactly it: every entry in
+/// `[lower_bound(v), k]` has value `v`, so `u`'s other edge cannot precede it there. A hint is used only after checking
+/// `(unit, value) == (u, v)` at that index, so a stale hint just falls back to the search.
+#[inline(always)]
+fn find_edge_hinted<M: Mem>(g: &GameState<'_, M>, a: Axis, u: UnitId, v: i32, other: i32, hint: u32) -> u32 {
+    #[cfg(feature = "skip")]
+    if other != v {
+        let len = a_len(g, a);
+        let mut d = 0usize;
+        while d < 5 {
+            let h = hint.wrapping_add([0u32, 1, u32::MAX, 2, u32::MAX - 1][d]);
+            if h < len && a_unit(g, a, h) == u && a_val(g, a, h) == v {
+                return h;
+            }
+            d += 1;
+        }
+    }
+    find_edge(g, a, u, v)
+}
 /// `reinsert` lambda of unit_finder_reinsert(u, bb): moves u's edge from `old` to `new` by rotating the entries in
-/// between (so entries with equal values keep their relative order exactly as in C++).
-fn edge_reinsert<M: Mem>(g: &mut GameState<'_, M>, a: Axis, u: UnitId, old: i32, new: i32) {
+/// between (so entries with equal values keep their relative order exactly as in C++). Returns the edge's new index
+/// (`hint` when nothing moved); `other`/`hint` only speed up the search (`find_edge_hinted`).
+fn edge_reinsert<M: Mem>(g: &mut GameState<'_, M>, a: Axis, u: UnitId, old: i32, new: i32, other: i32, hint: u32) -> u32 {
     if old == new {
-        return;
+        return hint;
     }
     let len = a_len(g, a);
-    let mut i = find_edge(g, a, u, old);
+    let mut i = find_edge_hinted(g, a, u, old, other, hint);
     if i >= len {
         g.fail(ErrorFlag::Invariant, 15551);
-        return;
+        return hint;
     }
     if new > old {
         let mut ni = i + 1;
@@ -139,6 +160,7 @@ fn edge_reinsert<M: Mem>(g: &mut GameState<'_, M>, a: Axis, u: UnitId, old: i32,
         }
         a_set(g, a, i, u, new);
     }
+    i
 }
 
 /// bwgame.h:15486-15491 (6 lines). C++: `void unit_finder_insert(unit_t* u)`
@@ -192,21 +214,32 @@ pub fn unit_finder_insert_2<M: Mem>(g: &mut GameState<'_, M>, u: UnitId, bb: Rec
 /// bwgame.h:15532-15577 (46 lines). C++: `void unit_finder_reinsert(unit_t* u, rect bb)`
 pub fn unit_finder_reinsert_2<M: Mem>(g: &mut GameState<'_, M>, u: UnitId, bb: Rect) {
     let old = g.get_rect(unit::unit_finder_bounding_box, u);
+    #[cfg(feature = "skip")]
+    let h = g.skip.finder_hint[u as usize];
+    #[cfg(not(feature = "skip"))]
+    let h = [0u16; 4];
+    let mut n = [h[0] as u32, h[1] as u32, h[2] as u32, h[3] as u32];
     // Edge order matters for equal values: when the box moves toward -x the `from` edge is moved first.
+    // (`other` = the value the unit's other edge on that axis has at the time of the call)
     if bb.from.x <= old.from.x {
-        edge_reinsert(g, AX, u, old.from.x, bb.from.x);
-        edge_reinsert(g, AX, u, old.to.x, bb.to.x);
+        n[0] = edge_reinsert(g, AX, u, old.from.x, bb.from.x, old.to.x, n[0]);
+        n[1] = edge_reinsert(g, AX, u, old.to.x, bb.to.x, bb.from.x, n[1]);
     } else {
-        edge_reinsert(g, AX, u, old.to.x, bb.to.x);
-        edge_reinsert(g, AX, u, old.from.x, bb.from.x);
+        n[1] = edge_reinsert(g, AX, u, old.to.x, bb.to.x, old.from.x, n[1]);
+        n[0] = edge_reinsert(g, AX, u, old.from.x, bb.from.x, bb.to.x, n[0]);
     }
     if bb.from.y <= old.from.y {
-        edge_reinsert(g, AY, u, old.from.y, bb.from.y);
-        edge_reinsert(g, AY, u, old.to.y, bb.to.y);
+        n[2] = edge_reinsert(g, AY, u, old.from.y, bb.from.y, old.to.y, n[2]);
+        n[3] = edge_reinsert(g, AY, u, old.to.y, bb.to.y, bb.from.y, n[3]);
     } else {
-        edge_reinsert(g, AY, u, old.to.y, bb.to.y);
-        edge_reinsert(g, AY, u, old.from.y, bb.from.y);
+        n[3] = edge_reinsert(g, AY, u, old.to.y, bb.to.y, old.from.y, n[3]);
+        n[2] = edge_reinsert(g, AY, u, old.from.y, bb.from.y, bb.to.y, n[2]);
     }
+    #[cfg(feature = "skip")]
+    {
+        g.skip.finder_hint[u as usize] = [n[0] as u16, n[1] as u16, n[2] as u16, n[3] as u16];
+    }
+    let _ = n;
     g.set_rect(unit::unit_finder_bounding_box, u, bb);
 }
 

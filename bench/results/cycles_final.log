@@ -1,0 +1,14 @@
+         tt cpp                          kcyc/frame    74.5  kinstr/frame   238.8
+         tt target/ab/bwctl_s7           kcyc/frame    62.7  kinstr/frame   230.5
+         tz cpp                          kcyc/frame   139.5  kinstr/frame   341.5
+         tz target/ab/bwctl_s7           kcyc/frame   115.7  kinstr/frame   313.8
+wraith_muta cpp                          kcyc/frame    58.2  kinstr/frame   146.1
+wraith_muta target/ab/bwctl_s7           kcyc/frame    36.5  kinstr/frame   147.9
+        mvz cpp                          kcyc/frame    68.5  kinstr/frame   185.1
+        mvz target/ab/bwctl_s7           kcyc/frame    40.0  kinstr/frame   185.1
+         tt cpp                          kcyc/frame    94.8  kinstr/frame   239.3
+         tt target/ab/bwctl_before       kcyc/frame   113.0  kinstr/frame   369.1
+wraith_muta cpp                          kcyc/frame    50.5  kinstr/frame   145.7
+wraith_muta target/ab/bwctl_before       kcyc/frame    79.0  kinstr/frame   245.8
+        mvz cpp                          kcyc/frame    88.9  kinstr/frame   186.6
+        mvz target/ab/bwctl_before       kcyc/frame    87.2  kinstr/frame   295.1

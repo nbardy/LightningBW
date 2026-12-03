@@ -4,6 +4,9 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 mod abi_bench;
+mod bench_exact;
+#[cfg(test)]
+mod cache_tests;
 mod econ;
 mod gpu_probe;
 mod l2;
@@ -69,6 +72,23 @@ enum Cmd {
         /// no per-frame hashing: just time the replay
         #[arg(long)]
         time_only: bool,
+    },
+    /// Exact-engine throughput timed like bench.cpp `--mode scale` / `--mode micro` (A/B against openbw_bench).
+    BenchExact {
+        /// `tt`/`tz`/... (recorded full games from --parity-dir) or `wraith_muta`/`mvz`
+        #[arg(long, default_value = "tt")]
+        scenario: String,
+        #[arg(long, default_value_t = 1)]
+        threads: usize,
+        /// full games: per thread (bench.cpp scale); micro: total (bench.cpp micro)
+        #[arg(long, default_value_t = 1)]
+        games: u32,
+        #[arg(long, default_value_t = 1)]
+        seed: u32,
+        #[arg(long, default_value = "data/parity")]
+        parity_dir: PathBuf,
+        #[arg(long, default_value = micro::MAP)]
+        map: PathBuf,
     },
     /// First differing frame/unit/field between two oracle-format traces.
     TraceDiff { a: PathBuf, b: PathBuf },
@@ -350,6 +370,12 @@ fn main() -> Result<()> {
             abi_bench::run(&cli.data_dir, &map, &parity, &batch, reps, &label, cpu_only, density_sweep),
         Cmd::LiteWgsl { scenario, batch, reps, gpw, k, sweep, theta, label, map } => {
             if !lite_wgsl::run(&cli.data_dir, &map, &scenario, batch, reps, gpw, k, sweep, &theta, &label)? {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Cmd::BenchExact { scenario, threads, games, seed, parity_dir, map } => {
+            if !bench_exact::run(&cli.data_dir, &map, &parity_dir, &scenario, threads, games, seed)? {
                 std::process::exit(1);
             }
             Ok(())

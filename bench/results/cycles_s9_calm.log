@@ -1,0 +1,39 @@
+## round 1 budget cpu 50%/100% | gpu 100%/100% load 8.67 9.62 13.68
+         tt cpp                          kcyc/frame    85.5  kinstr/frame   240.6
+         tt target/ab/bwctl_s7           kcyc/frame    50.2  kinstr/frame   231.4
+         tt target/ab/bwctl_s9           kcyc/frame    74.9  kinstr/frame   261.5
+         tz cpp                          kcyc/frame   101.6  kinstr/frame   279.2
+         tz target/ab/bwctl_s7           kcyc/frame   101.2  kinstr/frame   262.8
+         tz target/ab/bwctl_s9           kcyc/frame    94.7  kinstr/frame   297.5
+wraith_muta cpp                          kcyc/frame    64.8  kinstr/frame   146.2
+wraith_muta target/ab/bwctl_s7           kcyc/frame    28.7  kinstr/frame   149.0
+wraith_muta target/ab/bwctl_s9           kcyc/frame    36.6  kinstr/frame   172.3
+        mvz cpp                          kcyc/frame   108.1  kinstr/frame   188.1
+        mvz target/ab/bwctl_s7           kcyc/frame    49.4  kinstr/frame   188.3
+        mvz target/ab/bwctl_s9           kcyc/frame    96.1  kinstr/frame   216.0
+## round 2 budget cpu 60%/100% | gpu 100%/100% load 23.17 12.37 14.21
+         tt cpp                          kcyc/frame   106.7  kinstr/frame   242.2
+         tt target/ab/bwctl_s7           kcyc/frame   112.4  kinstr/frame   234.3
+         tt target/ab/bwctl_s9           kcyc/frame   114.4  kinstr/frame   263.8
+         tz cpp                          kcyc/frame   145.4  kinstr/frame   281.5
+         tz target/ab/bwctl_s7           kcyc/frame   106.3  kinstr/frame   265.3
+         tz target/ab/bwctl_s9           kcyc/frame   133.1  kinstr/frame   303.9
+wraith_muta cpp                          kcyc/frame    68.8  kinstr/frame   146.4
+wraith_muta target/ab/bwctl_s7           kcyc/frame    58.8  kinstr/frame   149.9
+wraith_muta target/ab/bwctl_s9           kcyc/frame    60.3  kinstr/frame   172.6
+        mvz cpp                          kcyc/frame    83.8  kinstr/frame   186.7
+        mvz target/ab/bwctl_s7           kcyc/frame    84.0  kinstr/frame   190.3
+        mvz target/ab/bwctl_s9           kcyc/frame    81.6  kinstr/frame   212.6
+## round 3 budget cpu 60%/100% | gpu 100%/100% load 22.78 15.43 15.15
+         tt cpp                          kcyc/frame   108.5  kinstr/frame   240.7
+         tt target/ab/bwctl_s7           kcyc/frame   109.0  kinstr/frame   236.3
+         tt target/ab/bwctl_s9           kcyc/frame    45.0  kinstr/frame   259.4
+         tz cpp                          kcyc/frame   147.9  kinstr/frame   281.9
+         tz target/ab/bwctl_s7           kcyc/frame   117.6  kinstr/frame   261.7
+         tz target/ab/bwctl_s9           kcyc/frame   120.0  kinstr/frame   297.1
+wraith_muta cpp                          kcyc/frame    39.0  kinstr/frame   144.5
+wraith_muta target/ab/bwctl_s7           kcyc/frame    51.2  kinstr/frame   150.7
+wraith_muta target/ab/bwctl_s9           kcyc/frame    43.8  kinstr/frame   172.6
+        mvz cpp                          kcyc/frame    56.3  kinstr/frame   184.4
+        mvz target/ab/bwctl_s7           kcyc/frame    43.3  kinstr/frame   184.6
+        mvz target/ab/bwctl_s9           kcyc/frame    65.6  kinstr/frame   212.8

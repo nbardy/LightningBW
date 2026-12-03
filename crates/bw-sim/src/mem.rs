@@ -6,8 +6,8 @@
 //!  * `CpuMem`  : word `w` is `buf[w]` (parity tests, lldb), and
 //!  * `Aosoa`   : word `w` of lane `l` of tile `t` is `buf[(t*GAME_WORDS + w)*32 + l]`
 //!    (docs/gpu_engine_design.md section 2: one 128 B line per simdgroup access).
-//! Nothing here indexes with a panicking check in release/GPU builds: reads and writes are
-//! `get_unchecked` behind `debug_assert!`.
+//! Every public method is memory-safe for every address and nothing here is `unsafe`: `CpuMem` takes addresses modulo
+//! its power-of-two capacity, `Aosoa` panics outside its buffer.
 
 use crate::game::GameState;
 use crate::types::*;
@@ -108,8 +108,41 @@ pub const REC_LEVELS: u32 = 4;
 /// functions from sim code goes through them. The provided bodies call straight through (the CPU recurses natively);
 /// `Aosoa` and the `DownN` wrappers call one level down instead, and `Down4` stops with `ErrorFlag::Depth`.
 pub trait Mem: Sized {
+    /// Changes whenever the words may have been replaced behind the engine's back (`CpuMem::words_mut`). Memories
+    /// without wholesale replacement keep 0.
+    #[inline(always)]
+    fn generation(&self) -> u64 {
+        0
+    }
     fn rd(&self, w: u32) -> u32;
     fn wr(&mut self, w: u32, v: u32);
+    /// Word `rec + off`: `rec` is a record's first word (computed from the slot), `off` a compile-time field offset.
+    /// Same word as `rd(rec + off)`; split so `CpuMem` can fold `off` into the load's addressing mode (one `ldr`
+    /// per field instead of `mov`/`add`/`ldr` on a u32-wrapped index).
+    #[inline(always)]
+    fn rd2(&self, rec: u32, off: u32) -> u32 {
+        self.rd(rec.wrapping_add(off))
+    }
+    #[inline(always)]
+    fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+        self.wr(rec.wrapping_add(off), v)
+    }
+    /// Element `i` of a packed array of `bits`-bit lanes (8 or 16) starting at word `rec + off`, zero-extended.
+    #[inline(always)]
+    fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+        let per = 32 / bits;
+        (self.rd2(rec, off.wrapping_add(i / per)) >> ((i % per) * bits)) & ((1u32 << bits) - 1)
+    }
+    /// Store the low `bits` of `v` into element `i` (read-modify-write of its word).
+    #[inline(always)]
+    fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+        let per = 32 / bits;
+        let o = off.wrapping_add(i / per);
+        let sh = (i % per) * bits;
+        let m = ((1u32 << bits) - 1) << sh;
+        let old = self.rd2(rec, o);
+        self.wr2(rec, o, (old & !m) | ((v << sh) & m));
+    }
 
     fn rec_iscript_execute(g: &mut GameState<'_, Self>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
         crate::iscript::iscript_execute(g, image, state, noop, distance_moved, allow_main_image_destruction)
@@ -171,12 +204,32 @@ macro_rules! down_level {
         pub struct $W<'a, M: Mem>(pub &'a mut M);
         impl<M: Mem> Mem for $W<'_, M> {
             #[inline(always)]
+            fn generation(&self) -> u64 {
+                self.0.generation()
+            }
+            #[inline(always)]
             fn rd(&self, w: u32) -> u32 {
                 self.0.rd(w)
             }
             #[inline(always)]
             fn wr(&mut self, w: u32, v: u32) {
                 self.0.wr(w, v)
+            }
+            #[inline(always)]
+            fn rd2(&self, rec: u32, off: u32) -> u32 {
+                self.0.rd2(rec, off)
+            }
+            #[inline(always)]
+            fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+                self.0.wr2(rec, off, v)
+            }
+            #[inline(always)]
+            fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+                self.0.rd_sub(rec, off, i, bits)
+            }
+            #[inline(always)]
+            fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+                self.0.wr_sub(rec, off, i, bits, v)
             }
             rec_down!($next);
         }
@@ -188,12 +241,32 @@ macro_rules! down_floor {
         pub struct $W<'a, M: Mem>(pub &'a mut M);
         impl<M: Mem> Mem for $W<'_, M> {
             #[inline(always)]
+            fn generation(&self) -> u64 {
+                self.0.generation()
+            }
+            #[inline(always)]
             fn rd(&self, w: u32) -> u32 {
                 self.0.rd(w)
             }
             #[inline(always)]
             fn wr(&mut self, w: u32, v: u32) {
                 self.0.wr(w, v)
+            }
+            #[inline(always)]
+            fn rd2(&self, rec: u32, off: u32) -> u32 {
+                self.0.rd2(rec, off)
+            }
+            #[inline(always)]
+            fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+                self.0.wr2(rec, off, v)
+            }
+            #[inline(always)]
+            fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+                self.0.rd_sub(rec, off, i, bits)
+            }
+            #[inline(always)]
+            fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+                self.0.wr_sub(rec, off, i, bits, v)
             }
             fn rec_iscript_execute(g: &mut GameState<'_, Self>, _: ImageId, _: &mut IscriptState, _: bool, _: &mut Fp8, _: bool) -> bool {
                 g.fail(ErrorFlag::Depth, Rec::IscriptExecute as u32);
@@ -234,15 +307,62 @@ down_level!(Down3, Down4);
 #[cfg(not(any(feature = "rec1", feature = "rec2", feature = "rec3")))]
 down_floor!(Down4);
 
+/// Words of one game, and the capacity of a `CpuMem`: the next power of two.
+#[cfg(feature = "std")]
+const WORDS: usize = crate::layout::GAME_WORDS as usize;
+#[cfg(feature = "std")]
+const CAP: usize = WORDS.next_power_of_two();
+// byte addresses of the packed lanes are formed in u32 before masking
+#[cfg(feature = "std")]
+const _: () = assert!(CAP <= 1 << 30);
+
 /// Plain CPU memory: one game, `buf[w]`.
+///
+/// **Addresses wrap modulo the capacity** (`CAP`, a power of two >= `GAME_WORDS`): word `w` is `buf[w % CAP]`, so
+/// every `u32` address is valid, the words past `GAME_WORDS` are padding no table maps, and `rd2(rec, off)` is
+/// `rd(rec.wrapping_add(off))` for every input. The buffer is a fixed array and the index is masked, so the compiler
+/// proves each access in bounds: no check, no branch, no `unsafe`. (It costs an `and` per access over unchecked
+/// pointer arithmetic, docs/exact_cpu_turbo_report.md. Record slots come from state words, so nothing weaker is sound.)
+///
+/// Reading words is free access (`words`); replacing them wholesale goes through `words_mut`, which gives the memory
+/// a new `generation` so that a `GameState` holding caches about the old words drops them (skip.rs).
 #[cfg(feature = "std")]
 pub struct CpuMem {
-    pub buf: std::boxed::Box<[u32]>,
+    buf: std::boxed::Box<[u32; CAP]>,
+    generation: u64,
+}
+#[cfg(feature = "std")]
+fn next_generation() -> u64 {
+    // process-wide, so that swapping one `CpuMem` for another is also seen as new words
+    static NEXT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
 }
 #[cfg(feature = "std")]
 impl CpuMem {
     pub fn new() -> Self {
-        CpuMem { buf: std::vec![0u32; crate::layout::GAME_WORDS as usize].into_boxed_slice() }
+        let b = std::vec![0u32; CAP].into_boxed_slice();
+        CpuMem { buf: b.try_into().expect("CAP words"), generation: next_generation() }
+    }
+    /// The `GAME_WORDS` words of the game (snapshots).
+    pub fn words(&self) -> &[u32] {
+        &self.buf[..WORDS]
+    }
+    /// Mutable access to the game's words, for loading a snapshot.
+    pub fn words_mut(&mut self) -> &mut [u32] {
+        self.generation = next_generation();
+        &mut self.buf[..WORDS]
+    }
+    /// Index of word `rec + off`.
+    #[inline(always)]
+    fn at(rec: u32, off: u32) -> usize {
+        rec.wrapping_add(off) as usize & (CAP - 1)
+    }
+    /// Index of lane `i` (`per` lanes to a word) of the packed array at word `rec + off`: the lane the word-level
+    /// `Mem::rd_sub` default addresses, word `(rec + off + i / per) % CAP` (`CAP * per` divides 2^32).
+    #[cfg(all(target_endian = "little", not(feature = "profile")))]
+    #[inline(always)]
+    fn lane(rec: u32, off: u32, i: u32, per: u32) -> usize {
+        rec.wrapping_add(off).wrapping_mul(per).wrapping_add(i) as usize & (CAP * per as usize - 1)
     }
 }
 #[cfg(feature = "std")]
@@ -250,16 +370,54 @@ impl Mem for CpuMem {
     #[cfg(feature = "gpu_path")]
     rec_down!(Down1);
     #[inline(always)]
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+    #[inline(always)]
     fn rd(&self, w: u32) -> u32 {
-        debug_assert!((w as usize) < self.buf.len());
-        unsafe { *self.buf.get_unchecked(w as usize) }
+        self.buf[Self::at(w, 0)]
     }
     #[inline(always)]
     fn wr(&mut self, w: u32, v: u32) {
-        debug_assert!((w as usize) < self.buf.len());
+        self.wr2(w, 0, v)
+    }
+    #[inline(always)]
+    fn rd2(&self, rec: u32, off: u32) -> u32 {
+        self.buf[Self::at(rec, off)]
+    }
+    #[inline(always)]
+    fn wr2(&mut self, rec: u32, off: u32, v: u32) {
+        let i = Self::at(rec, off);
         #[cfg(feature = "profile")]
-        crate::prof::on_write(w, unsafe { *self.buf.get_unchecked(w as usize) }, v);
-        unsafe { *self.buf.get_unchecked_mut(w as usize) = v }
+        crate::prof::on_write(i as u32, self.buf[i], v);
+        self.buf[i] = v
+    }
+    // Little-endian: lane `i` of a packed 8/16-bit array is simply byte/halfword `i` after the array's first word
+    // (lane k of a word is bits k*bits.., i.e. the k-th byte/halfword in memory). One ldrb/ldrh/strb/strh instead of
+    // shift/mask and a read-modify-write. (`profile` keeps the word-level RMW: its write hook wants whole words.)
+    #[cfg(all(target_endian = "little", not(feature = "profile")))]
+    #[inline(always)]
+    fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+        if bits == 8 {
+            let b: &[u8; CAP * 4] = bytemuck::cast_ref(&*self.buf);
+            b[Self::lane(rec, off, i, 4)] as u32
+        } else {
+            debug_assert!(bits == 16);
+            let h: &[u16; CAP * 2] = bytemuck::cast_ref(&*self.buf);
+            h[Self::lane(rec, off, i, 2)] as u32
+        }
+    }
+    #[cfg(all(target_endian = "little", not(feature = "profile")))]
+    #[inline(always)]
+    fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+        if bits == 8 {
+            let b: &mut [u8; CAP * 4] = bytemuck::cast_mut(&mut *self.buf);
+            b[Self::lane(rec, off, i, 4)] = v as u8
+        } else {
+            debug_assert!(bits == 16);
+            let h: &mut [u16; CAP * 2] = bytemuck::cast_mut(&mut *self.buf);
+            h[Self::lane(rec, off, i, 2)] = v as u16
+        }
     }
 }
 
@@ -279,15 +437,12 @@ impl Mem for Aosoa<'_> {
     rec_down!(Down1);
     #[inline(always)]
     fn rd(&self, w: u32) -> u32 {
-        let i = self.base + w as usize * 32;
-        debug_assert!(i < self.buf.len());
-        unsafe { *self.buf.get_unchecked(i) }
+        self.buf[self.base.wrapping_add((w as usize).wrapping_mul(32))]
     }
     #[inline(always)]
     fn wr(&mut self, w: u32, v: u32) {
-        let i = self.base + w as usize * 32;
-        debug_assert!(i < self.buf.len());
-        unsafe { *self.buf.get_unchecked_mut(i) = v }
+        let i = self.base.wrapping_add((w as usize).wrapping_mul(32));
+        self.buf[i] = v
     }
 }
 
@@ -314,4 +469,48 @@ pub const fn prefix_words(w: &[u32], i: usize) -> u32 {
         k += 1;
     }
     s
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// Bug caught: `CpuMem` used `get_unchecked` / raw pointer adds behind these safe methods (release UB).
+    #[test]
+    fn adversarial_addresses_stay_inside_the_memory() {
+        let mut m = CpuMem::new();
+        let cap = CAP as u32;
+        m.wr(0, 0x1111_2222);
+        m.wr(7, 0x3333_4444);
+        assert_eq!(m.rd2(u32::MAX, 1), 0x1111_2222);
+        assert_eq!(m.rd2(8, u32::MAX), 0x3333_4444);
+        assert_eq!(m.rd(cap + 7), 0x3333_4444);
+        assert_eq!(m.rd_sub(u32::MAX, 1, 1, 16), 0x1111);
+        assert_eq!(m.rd_sub(u32::MAX, 0, 4, 8), 0x22);
+        assert_eq!(m.rd_sub(0, 0, cap * 4 + 3, 8), 0x11);
+        // every method, every extreme: no panic, and the word named is `rec + off + lane` modulo the capacity
+        let ext = [0, 1, cap - 1, cap, crate::layout::GAME_WORDS, i32::MAX as u32, u32::MAX - 1, u32::MAX];
+        for rec in ext {
+            for off in ext {
+                let w = rec.wrapping_add(off) % cap;
+                m.wr2(rec, off, 0xa5a5_0000 ^ w);
+                assert_eq!(m.rd(w), 0xa5a5_0000 ^ w);
+                assert_eq!(m.rd2(rec, off), m.rd(rec.wrapping_add(off)));
+                for i in ext {
+                    for (bits, per) in [(8, 4), (16, 2)] {
+                        let lw = rec.wrapping_add(off).wrapping_add(i / per) % cap;
+                        m.wr_sub(rec, off, i, bits, 0x5a);
+                        assert_eq!(m.rd_sub(rec, off, i, bits), 0x5a);
+                        assert_eq!((m.rd(lw) >> ((i % per) * bits)) & ((1 << bits) - 1), 0x5a);
+                    }
+                }
+            }
+        }
+        assert_eq!(m.words().len() as u32, crate::layout::GAME_WORDS);
+        let mut buf = [0u32; 64];
+        let a = Aosoa::lane(&mut buf, 1);
+        assert!(catch_unwind(AssertUnwindSafe(|| a.rd(u32::MAX))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| a.rd(2))).is_err());
+    }
 }

@@ -1,0 +1,36 @@
+micro wraith_muta: 64/64 seeds match
+micro mvz: 64/64 seeds match
+tt 1: MATCH data/parity/tt_1 races=tt seed=1: 14400 frames, 8214 commands, rust 6769.8 fps
+tt 2: MATCH data/parity/tt_2 races=tt seed=2: 14400 frames, 7976 commands, rust 5821.3 fps
+tt 3: MATCH data/parity/tt_3 races=tt seed=3: 14400 frames, 8018 commands, rust 6311.5 fps
+tt 4: MATCH data/parity/tt_4 races=tt seed=4: 14400 frames, 7998 commands, rust 4956.2 fps
+tt 5: MATCH data/parity/tt_5 races=tt seed=5: 14400 frames, 8218 commands, rust 5654.3 fps
+tt 6: MATCH data/parity/tt_6 races=tt seed=6: 14400 frames, 8218 commands, rust 6436.7 fps
+tt 7: MATCH data/parity/tt_7 races=tt seed=7: 14400 frames, 8124 commands, rust 6441.0 fps
+tt 8: MATCH data/parity/tt_8 races=tt seed=8: 14400 frames, 7926 commands, rust 6075.3 fps
+tt 9: MATCH data/parity/tt_9 races=tt seed=9: 14400 frames, 8104 commands, rust 2528.5 fps
+tt 10: MATCH data/parity/tt_10 races=tt seed=10: 14400 frames, 8028 commands, rust 5787.5 fps
+tt 11: MATCH data/parity/tt_11 races=tt seed=11: 14400 frames, 8166 commands, rust 6035.9 fps
+tt 12: MATCH data/parity/tt_12 races=tt seed=12: 14400 frames, 7968 commands, rust 4345.6 fps
+tz 1: MATCH data/parity/tz_1 races=tz seed=1: 12992 frames, 6012 commands, rust 3167.4 fps
+tz 2: MATCH data/parity/tz_2 races=tz seed=2: 14400 frames, 7352 commands, rust 3225.9 fps
+tz 3: MATCH data/parity/tz_3 races=tz seed=3: 14400 frames, 8944 commands, rust 2394.3 fps
+tz 4: MATCH data/parity/tz_4 races=tz seed=4: 14400 frames, 10650 commands, rust 2410.1 fps
+tz 5: MATCH data/parity/tz_5 races=tz seed=5: 14400 frames, 8956 commands, rust 3926.2 fps
+tz 6: MATCH data/parity/tz_6 races=tz seed=6: 12800 frames, 5274 commands, rust 4279.2 fps
+tz 7: MATCH data/parity/tz_7 races=tz seed=7: 14400 frames, 9980 commands, rust 4269.0 fps
+tz 8: MATCH data/parity/tz_8 races=tz seed=8: 14400 frames, 10428 commands, rust 3787.5 fps
+tz 9: MATCH data/parity/tz_9 races=tz seed=9: 14400 frames, 9784 commands, rust 5237.1 fps
+tz 10: MATCH data/parity/tz_10 races=tz seed=10: 14400 frames, 11298 commands, rust 3618.5 fps
+tz 11: MATCH data/parity/tz_11 races=tz seed=11: 14400 frames, 9466 commands, rust 3702.1 fps
+tz 12: MATCH data/parity/tz_12 races=tz seed=12: 14400 frames, 8308 commands, rust 4421.2 fps
+zz 1: MATCH data/parity/zz_1 races=zz seed=1: 14400 frames, 2826 commands, rust 4513.3 fps
+zz 2: MATCH data/parity/zz_2 races=zz seed=2: 14400 frames, 2444 commands, rust 5616.6 fps
+zz 3: MATCH data/parity/zz_3 races=zz seed=3: 14400 frames, 2366 commands, rust 3930.5 fps
+tp 1: MATCH data/parity/tp_1 races=tp seed=1: 8000 frames, 2166 commands, rust 11588.6 fps
+tp 2: MATCH data/parity/tp_2 races=tp seed=2: 8384 frames, 2326 commands, rust 10626.2 fps
+tp 3: MATCH data/parity/tp_3 races=tp seed=3: 8000 frames, 2334 commands, rust 11583.6 fps
+pt 1: MATCH data/parity/pt_1 races=pt seed=1: 8064 frames, 2354 commands, rust 10428.1 fps
+zp 1: MATCH data/parity/zp_1 races=zp seed=1: 9600 frames, 946 commands, rust 8520.0 fps
+pp 1: MATCH data/parity/pp_1 races=pp seed=1: 14400 frames, 0 commands, rust 9970.3 fps
+GATE target/ab/bwctl_s9: 35 pass, 0 fail

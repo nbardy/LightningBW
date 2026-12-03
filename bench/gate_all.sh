@@ -1,8 +1,11 @@
 #!/bin/sh
 # CPU gate for the default build and the exact GPU path: micro seeds (both scenarios) + TvT parity 1-3.
-cd "$(dirname "$0")/.."
+# Exits non-zero if any check fails (including a binary that is missing or crashes).
+cd "$(dirname "$0")/.." || exit 2
+bad=0
 for B in target/release/bwctl target/gpupath/release/bwctl; do
   echo "#### $B"
-  for s in wraith_muta mvz; do echo "== micro $s"; $B micro --scenario $s --check-seeds data/golden/micro_${s}_seeds.txt 2>&1 | tail -1; done
-  for s in 1 2 3; do echo "== tt $s"; $B replay-cmds --prefix data/parity/tt_$s --races tt --seed $s 2>&1 | tail -1; done
+  bench/gate_gpupath.sh "$B" || bad=1
 done
+[ $bad = 0 ] && echo "GATE ALL: PASS" || echo "GATE ALL: FAIL"
+exit $bad

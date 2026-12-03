@@ -12,6 +12,10 @@
 #![recursion_limit = "512"]
 #![allow(clippy::all, non_snake_case, unused_imports)]
 
+// `skip` is a CPU-only fast path; the GPU-path build must stay the exact GPU code (`--no-default-features` in bwctl).
+#[cfg(all(feature = "skip", any(feature = "gpu_path", feature = "gpu")))]
+compile_error!("feature `skip` is CPU-only: build gpu_path/gpu without it (bwctl: --no-default-features --features gpu_path)");
+
 pub mod consts;
 pub mod enums;
 pub mod game;

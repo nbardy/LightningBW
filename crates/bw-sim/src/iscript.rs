@@ -163,6 +163,35 @@ fn dir_step(a: i32) -> u8 {
     (8i32.wrapping_mul(a)) as u8
 }
 
+/// `followmaingraphic` (bwgame.h, iscript opcode): copy the main image's frame and flip if they differ.
+#[inline(always)]
+fn follow_main_graphic<M: Mem>(g: &mut GameState<'_, M>, image: ImageId) {
+    let main = g.get(sprite::main_image, g.get(image::sprite, image));
+    if main != NIL {
+        let frame_index = g.get(image::frame_index, main);
+        let flipped = cm::i_flag(g, main, image_t::flag_horizontally_flipped);
+        if g.get(image::frame_index, image) != frame_index || cm::i_flag(g, image, image_t::flag_horizontally_flipped) != flipped {
+            let base = g.get(image::frame_index_base, main);
+            g.set(image::frame_index_base, image, base);
+            let fio = g.get(image::frame_index_offset, main);
+            set_image_frame_index_offset(g, image, fio, flipped);
+        }
+    }
+}
+
+/// `skip`: is `pc` the resume point of the follower loop `L: wait 1; followmaingraphic; goto L` (shadows, overlays:
+/// ~44% of images)? Resumed there with `wait == 0`, `iscript_execute` runs exactly `followmaingraphic`, `goto L`,
+/// `wait 1` and suspends with `wait = 0`, `pc = L + 2 = pc`: the only effect is `followmaingraphic` itself.
+#[cfg(feature = "skip")]
+#[inline(always)]
+fn is_follower_loop<M: Mem>(g: &GameState<'_, M>, pc: u32) -> bool {
+    if prog(g, pc) != opc_followmaingraphic || prog(g, pc.wrapping_add(1)) != opc_goto {
+        return false;
+    }
+    let l = prog(g, pc.wrapping_add(2)) as u32;
+    prog(g, l) == opc_wait && prog(g, l.wrapping_add(1)) == 1 && l.wrapping_add(2) == pc
+}
+
 /// bwgame.h:14638-15134 (497 lines). C++: `bool iscript_execute(image_t* image, iscript_state_t& state, bool noop = false, fp8* distance_moved = nullptr, bool allow_main_image_destruction = false)`
 pub fn iscript_execute<M: Mem>(g: &mut GameState<'_, M>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
     // rust-gpu cannot lower `Option<&mut T>`; callers that do not want the distance (C++ nullptr) pass a dummy `&mut 0`.
@@ -443,17 +472,7 @@ pub fn iscript_execute<M: Mem>(g: &mut GameState<'_, M>, image: ImageId, state: 
                 if noop {
                     continue;
                 }
-                let main = g.get(sprite::main_image, g.get(image::sprite, image));
-                if main != NIL {
-                    let frame_index = g.get(image::frame_index, main);
-                    let flipped = cm::i_flag(g, main, image_t::flag_horizontally_flipped);
-                    if g.get(image::frame_index, image) != frame_index || cm::i_flag(g, image, image_t::flag_horizontally_flipped) != flipped {
-                        let base = g.get(image::frame_index_base, main);
-                        g.set(image::frame_index_base, image, base);
-                        let fio = g.get(image::frame_index_offset, main);
-                        set_image_frame_index_offset(g, image, fio, flipped);
-                    }
-                }
+                follow_main_graphic(g, image);
             }
             opc_randcondjmp => {
                 let a = next!(p);
@@ -958,6 +977,13 @@ pub fn iscript_execute_sprite<M: Mem>(g: &mut GameState<'_, M>, sprite: SpriteId
             image_update_decloak(g, image);
         } else if m == 17 {
             image_update_warpin(g, image);
+        }
+        // skip: follower loop at its fixed point (see `is_follower_loop`): same effect without the interpreter.
+        #[cfg(feature = "skip")]
+        if g.get(image::wait, image) == 0 && is_follower_loop(g, g.get(image::program_counter, image)) {
+            follow_main_graphic(g, image);
+            i = next;
+            continue;
         }
         let is_main_image = image == g.get(crate::layout::sprite::main_image, sprite);
         let mut state = image_iscript_state(g, image);

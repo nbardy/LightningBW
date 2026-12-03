@@ -97,7 +97,7 @@ pub fn load_with(a: &Assets, t: &Tables<'_>, scenario: &str, spawn: &dyn Fn(&mut
     let c = a.start_locations[slot[0] as usize];
     spawn(&mut g, c, slot)?;
     check(&g, 0)?;
-    Ok(Loaded { snap: g.mem.buf.to_vec(), slot, scenario: scenario.into() })
+    Ok(Loaded { snap: g.mem.words().to_vec(), slot, scenario: scenario.into() })
 }
 
 fn check(g: &GameState<'_, CpuMem>, frame: i32) -> Result<()> {
@@ -120,7 +120,7 @@ fn player_units(g: &GameState<'_, CpuMem>, p: i32) -> Vec<UnitId> {
 /// bench.cpp `Slot::reset(seed)` + `play_micro`.
 pub fn play(t: &Tables<'_>, l: &Loaded, seed: u32, want_trace: bool) -> Run {
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(&l.snap);
+    g.mem.words_mut().copy_from_slice(&l.snap);
     g.sc = Scratch::default(); // the Bot is a fresh state_functions
     g.set0(game::lcg_rand_state, seed);
     let slot = l.slot;

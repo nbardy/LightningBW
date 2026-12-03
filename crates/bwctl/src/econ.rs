@@ -51,7 +51,7 @@ pub fn base_of(g: &GameState<'_, CpuMem>, me: i32) -> (UnitId, Base) {
 pub fn exact_mining(a: &Assets, t: &bw_sim::tables::Tables<'_>, side: usize, n: usize, checkpoints: &[i32]) -> Result<(Vec<i32>, Base)> {
     let (snap, slot) = replay::load(a, t, "tt")?;
     let mut g = GameState::new(CpuMem::new(), t);
-    g.mem.buf.copy_from_slice(&snap);
+    g.mem.words_mut().copy_from_slice(&snap);
     let me = slot[side];
     let mine = units_of(&g, me);
     let cc = *mine.iter().find(|&&u| g.get(unit::unit_type, u) as u16 == ut::Terran_Command_Center).unwrap();

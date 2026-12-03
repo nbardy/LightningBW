@@ -4,6 +4,8 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
+# CPU builds take the exact skips by default; the GPU-path build is `--no-default-features --features gpu_path`.
+default = ["skip"]
 dmglog = ["bw-sim/dmglog"]
 profile = ["bw-sim/profile"]
 skip = ["bw-sim/skip"]

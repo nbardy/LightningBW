@@ -34,6 +34,9 @@ pub struct Assets {
     pub geometry: bw_data::regions::MapGeometry,
     /// `pack_blob()` result, kept for `blob_tables` builds and the GPU upload
     pub blob: Vec<u32>,
+    /// `skip`: contour buckets for the short-path terrain scan
+    #[cfg(feature = "skip")]
+    pub contour_index: crate::pathfinding::ContourIndex,
 }
 
 impl Assets {
@@ -109,7 +112,13 @@ impl Assets {
             units,
             data,
             blob: Vec::new(),
+            #[cfg(feature = "skip")]
+            contour_index: crate::pathfinding::ContourIndex::default(),
         };
+        #[cfg(feature = "skip")]
+        {
+            a.contour_index = crate::pathfinding::ContourIndex::build(&a.geometry.contours, &a.units);
+        }
         a.blob = a.pack_blob();
         Ok(a)
     }
@@ -118,7 +127,8 @@ impl Assets {
     #[cfg(not(feature = "blob_tables"))]
     pub fn tables(&self) -> Tables<'_> {
         let d = &self.data;
-        Tables {
+        #[allow(unused_mut)]
+        let mut t = Tables {
             units: Tab::new(&self.units),
             weapons: Tab::new(&d.weapons),
             upgrades: Tab::new(&d.upgrades),
@@ -166,9 +176,16 @@ impl Assets {
                 player_controller: &self.player_controller,
                 player_race: &self.player_race,
                 player_force: &self.player_force,
+                #[cfg(feature = "skip")]
+                contour_index: None,
             }
             .with_geometry(&self.geometry),
+        };
+        #[cfg(feature = "skip")]
+        {
+            t.map.contour_index = self.contour_index();
         }
+        t
     }
 
     /// Blob-backed tables (`blob_tables`): the same decoding the GPU runs, on the CPU.
@@ -184,7 +201,17 @@ impl Assets {
         t.map.player_controller = &self.player_controller;
         t.map.player_race = &self.player_race;
         t.map.player_force = &self.player_force;
+        #[cfg(feature = "skip")]
+        {
+            t.map.contour_index = self.contour_index();
+        }
         t
+    }
+
+    /// The contour buckets, only while they still describe `geometry` and `units` (both are `pub`).
+    #[cfg(feature = "skip")]
+    fn contour_index(&self) -> Option<&crate::pathfinding::ContourIndex> {
+        self.contour_index.built_for(&self.geometry.contours, &self.units).then_some(&self.contour_index)
     }
 
     /// All static tables as one `u32` blob in `tab::*` order (header: base word + element count per table, then the

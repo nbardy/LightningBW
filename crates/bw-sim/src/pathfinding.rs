@@ -477,19 +477,34 @@ pub fn pathfinder_find_long_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Path
     if pf.source_region == pf.destination_region {
         return false;
     }
-    let mut s = LongSearch::new();
+    // `skip` (CPU): one reused per-thread search (~8 KB) instead of a fresh one per call. Exact: `long_find` resets
+    // `n`/`open_len` and every array is read only below them.
+    #[cfg(feature = "skip")]
+    return LONG_SEARCH.with(|s| find_long_path_in(g, pf, &mut s.borrow_mut()));
+    #[cfg(not(feature = "skip"))]
+    {
+        let mut s = LongSearch::new();
+        find_long_path_in(g, pf, &mut s)
+    }
+}
+#[cfg(feature = "skip")]
+std::thread_local! {
+    static LONG_SEARCH: core::cell::RefCell<std::boxed::Box<LongSearch>> = core::cell::RefCell::new(std::boxed::Box::new(LongSearch::new()));
+}
+
+fn find_long_path_in<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, s: &mut LongSearch) -> bool {
     let mut goal_node: u16;
     let path_is_reversed;
     if region_row(g, pf.source_region).group_index == region_row(g, pf.destination_region).group_index {
         let (sr, dr) = (pf.source_region, pf.destination_region);
-        goal_node = match long_find(g, pf, &mut s, sr, dr) {
+        goal_node = match long_find(g, pf, s, sr, dr) {
             Some(v) => v,
             None => return false,
         };
         path_is_reversed = false;
     } else {
         let (sr, dr) = (pf.source_region, pf.destination_region);
-        goal_node = match long_find(g, pf, &mut s, dr, sr) {
+        goal_node = match long_find(g, pf, s, dr, sr) {
             Some(v) => v,
             None => return false,
         };
@@ -501,7 +516,7 @@ pub fn pathfinder_find_long_path<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Path
             }
             let goal_region = s.region[goal_node as usize]; // read before `find` clears all_nodes
             let sr = pf.source_region;
-            goal_node = match long_find(g, pf, &mut s, sr, goal_region) {
+            goal_node = match long_find(g, pf, s, sr, goal_region) {
                 Some(v) => v,
                 None => return false,
             };
