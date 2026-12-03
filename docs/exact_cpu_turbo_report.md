@@ -87,6 +87,15 @@ so only paired medians are given, with the range. Instructions are stable to abo
 | wraith_muta | 147 | 151 | 174 | 1.20x | **1.13x** (0.89–1.77) | 0.95 |
 | mvz | 189 | 189 | 214 | 1.17x | **1.07x** (0.86–1.18) | 0.95 |
 
+A final single round from a rebuild of commit `2811bc2` (35/35 parity and `gate_all.sh` rechecked on it):
+
+| scenario | C++ kcyc / kinstr | bw-sim kcyc / kinstr | speedup (cycles) |
+|---|---|---|---|
+| TvT | 83.7 / 240 | 70.5 / 262 | 1.19x |
+| TvZ | 92.0 / 278 | 85.8 / 296 | 1.07x |
+| wraith_muta | 37.4 / 144 | 36.6 / 172 | 1.02x |
+| mvz | 51.4 / 184 | 46.9 / 211 | 1.10x |
+
 10 threads, `bench/ab_exact.sh`, 8 interleaved rounds (`bench/results/ab_exact_s9.log`, `ab_exact_s9_r2.log`),
 median of per-round ratios:
 
