@@ -34,6 +34,9 @@ pub struct Assets {
     pub geometry: bw_data::regions::MapGeometry,
     /// `pack_blob()` result, kept for `blob_tables` builds and the GPU upload
     pub blob: Vec<u32>,
+    /// `skip`: contour buckets for the short-path terrain scan
+    #[cfg(feature = "skip")]
+    pub contour_index: crate::pathfinding::ContourIndex,
 }
 
 impl Assets {
@@ -109,7 +112,13 @@ impl Assets {
             units,
             data,
             blob: Vec::new(),
+            #[cfg(feature = "skip")]
+            contour_index: crate::pathfinding::ContourIndex::default(),
         };
+        #[cfg(feature = "skip")]
+        {
+            a.contour_index = crate::pathfinding::ContourIndex::build(&a.geometry.contours, &a.units);
+        }
         a.blob = a.pack_blob();
         Ok(a)
     }
@@ -166,6 +175,8 @@ impl Assets {
                 player_controller: &self.player_controller,
                 player_race: &self.player_race,
                 player_force: &self.player_force,
+                #[cfg(feature = "skip")]
+                contour_index: Some(&self.contour_index),
             }
             .with_geometry(&self.geometry),
         }
@@ -184,6 +195,10 @@ impl Assets {
         t.map.player_controller = &self.player_controller;
         t.map.player_race = &self.player_race;
         t.map.player_force = &self.player_force;
+        #[cfg(feature = "skip")]
+        {
+            t.map.contour_index = Some(&self.contour_index);
+        }
         t
     }
 

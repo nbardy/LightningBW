@@ -121,6 +121,22 @@ pub trait Mem: Sized {
     fn wr2(&mut self, rec: u32, off: u32, v: u32) {
         self.wr(rec.wrapping_add(off), v)
     }
+    /// Element `i` of a packed array of `bits`-bit lanes (8 or 16) starting at word `rec + off`, zero-extended.
+    #[inline(always)]
+    fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+        let per = 32 / bits;
+        (self.rd2(rec, off.wrapping_add(i / per)) >> ((i % per) * bits)) & ((1u32 << bits) - 1)
+    }
+    /// Store the low `bits` of `v` into element `i` (read-modify-write of its word).
+    #[inline(always)]
+    fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+        let per = 32 / bits;
+        let o = off.wrapping_add(i / per);
+        let sh = (i % per) * bits;
+        let m = ((1u32 << bits) - 1) << sh;
+        let old = self.rd2(rec, o);
+        self.wr2(rec, o, (old & !m) | ((v << sh) & m));
+    }
 
     fn rec_iscript_execute(g: &mut GameState<'_, Self>, image: ImageId, state: &mut IscriptState, noop: bool, distance_moved: &mut Fp8, allow_main_image_destruction: bool) -> bool {
         crate::iscript::iscript_execute(g, image, state, noop, distance_moved, allow_main_image_destruction)
@@ -197,6 +213,14 @@ macro_rules! down_level {
             fn wr2(&mut self, rec: u32, off: u32, v: u32) {
                 self.0.wr2(rec, off, v)
             }
+            #[inline(always)]
+            fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+                self.0.rd_sub(rec, off, i, bits)
+            }
+            #[inline(always)]
+            fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+                self.0.wr_sub(rec, off, i, bits, v)
+            }
             rec_down!($next);
         }
     };
@@ -221,6 +245,14 @@ macro_rules! down_floor {
             #[inline(always)]
             fn wr2(&mut self, rec: u32, off: u32, v: u32) {
                 self.0.wr2(rec, off, v)
+            }
+            #[inline(always)]
+            fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+                self.0.rd_sub(rec, off, i, bits)
+            }
+            #[inline(always)]
+            fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+                self.0.wr_sub(rec, off, i, bits, v)
             }
             fn rec_iscript_execute(g: &mut GameState<'_, Self>, _: ImageId, _: &mut IscriptState, _: bool, _: &mut Fp8, _: bool) -> bool {
                 g.fail(ErrorFlag::Depth, Rec::IscriptExecute as u32);
@@ -301,6 +333,37 @@ impl Mem for CpuMem {
         #[cfg(feature = "profile")]
         crate::prof::on_write(rec + off, unsafe { *self.buf.as_ptr().add(rec as usize).add(off as usize) }, v);
         unsafe { *self.buf.as_mut_ptr().add(rec as usize).add(off as usize) = v }
+    }
+    // Little-endian: lane `i` of a packed 8/16-bit array is simply byte/halfword `i` after the array's first word
+    // (lane k of a word is bits k*bits.., i.e. the k-th byte/halfword in memory). One ldrb/ldrh/strb/strh instead of
+    // shift/mask and a read-modify-write. (`profile` keeps the word-level RMW: its write hook wants whole words.)
+    #[cfg(all(target_endian = "little", not(feature = "profile")))]
+    #[inline(always)]
+    fn rd_sub(&self, rec: u32, off: u32, i: u32, bits: u32) -> u32 {
+        debug_assert!(bits == 8 || bits == 16);
+        let w = rec as usize + off as usize;
+        debug_assert!(w + (i as usize * bits as usize) / 32 < self.buf.len());
+        unsafe {
+            if bits == 8 {
+                *(self.buf.as_ptr().add(w) as *const u8).add(i as usize) as u32
+            } else {
+                *(self.buf.as_ptr().add(w) as *const u16).add(i as usize) as u32
+            }
+        }
+    }
+    #[cfg(all(target_endian = "little", not(feature = "profile")))]
+    #[inline(always)]
+    fn wr_sub(&mut self, rec: u32, off: u32, i: u32, bits: u32, v: u32) {
+        debug_assert!(bits == 8 || bits == 16);
+        let w = rec as usize + off as usize;
+        debug_assert!(w + (i as usize * bits as usize) / 32 < self.buf.len());
+        unsafe {
+            if bits == 8 {
+                *(self.buf.as_mut_ptr().add(w) as *mut u8).add(i as usize) = v as u8
+            } else {
+                *(self.buf.as_mut_ptr().add(w) as *mut u16).add(i as usize) = v as u16
+            }
+        }
     }
 }
 

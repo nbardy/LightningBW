@@ -19,6 +19,8 @@ fn tables() -> Tables<'static> {
         unit_air_strength: Tab::new(&[]), unit_ground_strength: Tab::new(&[]),
         unit_type_allowed: Tab::new(&[]), max_upgrade_levels: Tab::new(&[]), tech_available: Tab::new(&[]), start_locations: &S,
         initial_units: &[], things: &[], force_flags: &FF, player_controller: &C, player_race: &C, player_force: &C,
+        #[cfg(feature = "skip")]
+        contour_index: None,
     };
     Tables {
         units: Tab::new(&[]), weapons: Tab::new(&[]), upgrades: Tab::new(&[]), techs: Tab::new(&[]), flingy: Tab::new(&[]),

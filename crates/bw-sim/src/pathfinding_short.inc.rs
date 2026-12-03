@@ -13,6 +13,46 @@
 
 use crate::tables::ContourRow;
 
+/// Per-map buckets of contour indices by cross-axis extent (`skip`, built by `owned::Assets`). Direction `d` scans
+/// contours sorted by `v[0]` and keeps those with `v[1] + inf <= hi && v[2] + inf2 >= lo`, where `inf`/`inf2` are
+/// unit dimensions of magnitude <= `d`. Contour `i` is listed (in index order) in every bucket of `1 << SHIFT` px
+/// that meets `[min(v1, v2) - d, max(v1, v2) + d]`; any contour passing the test meets `[lo, hi]` inside that
+/// interval, so it is listed in a bucket that `[lo, hi]` touches.
+#[cfg(not(feature = "skip"))]
+pub struct ContourIndex;
+#[cfg(feature = "skip")]
+#[derive(Default)]
+pub struct ContourIndex {
+    pub d: i32,
+    pub buckets: [std::vec::Vec<std::vec::Vec<u32>>; 4],
+}
+#[cfg(feature = "skip")]
+impl ContourIndex {
+    /// 256 px: a short-path window is at most 129 px wide, so it touches at most two buckets.
+    pub const SHIFT: i32 = 8;
+    pub fn build(contours: &[std::vec::Vec<ContourRow>; 4], units: &[crate::tables::UnitRow]) -> Self {
+        let mut d = 0i32;
+        for u in units {
+            d = d.max(u.dim_left.abs()).max(u.dim_up.abs()).max(u.dim_right.abs()).max(u.dim_down.abs());
+        }
+        let mut ci = ContourIndex { d, buckets: Default::default() };
+        for (k, cs) in contours.iter().enumerate() {
+            let b = &mut ci.buckets[k];
+            for (i, c) in cs.iter().enumerate() {
+                let (a, z) = (c.v[1].min(c.v[2]) - d, c.v[1].max(c.v[2]) + d);
+                let (ba, bz) = ((a.max(0) >> Self::SHIFT) as usize, (z.max(0) >> Self::SHIFT) as usize);
+                if b.len() <= bz {
+                    b.resize(bz + 1, std::vec::Vec::new());
+                }
+                for bk in ba..=bz {
+                    b[bk].push(i as u32);
+                }
+            }
+        }
+        ci
+    }
+}
+
 const SP_LOCAL_EDGE_CAP: usize = 128;
 const SP_NEIGHBOR_CAP: usize = 32;
 const SP_VISITED_AREA_CAP: usize = 16;
@@ -120,13 +160,17 @@ impl SpW {
         c
     }
 
+    /// `std::upper_bound` over `av[..av_len].x` (first element with `x < av.x`). `pf_area_visited` is strictly
+    /// increasing in x (every insert goes at its upper bound), so a binary search equals C++'s linear one.
+    #[inline(always)]
+    fn av_upper_bound(&self, x: i32) -> usize {
+        pp(&self.av, self.av_len, |a| !(x < a.x))
+    }
+
     // bwgame.h:9582 pf_remove_visited_flags
     fn remove_visited_flags(&self, pos: Xy, flags: i32) -> i32 {
         // upper_bound over x: first element with pos.x < b.x; then --cur
-        let mut ub = 0;
-        while ub < self.av_len && !(pos.x < self.av[ub].x) {
-            ub += 1;
-        }
+        let ub = self.av_upper_bound(pos.x);
         let cur = if ub > 0 { ub - 1 } else { 0 }; // (saturating_sub is not implemented in rust-gpu)
         let c = &self.av[cur];
         let mut i = 0usize;
@@ -264,7 +308,13 @@ impl SpW {
     }
 
     // bwgame.h:9647 pf_add_local_terrain
-    fn add_local_terrain(&mut self, contours: &[crate::tables::Tab<'_, ContourRow>; 4]) {
+    fn add_local_terrain(&mut self, contours: &[crate::tables::Tab<'_, ContourRow>; 4], #[allow(unused)] ci: Option<&ContourIndex>) {
+        #[cfg(feature = "skip")]
+        if let Some(ci) = ci {
+            if self.add_local_terrain_indexed(contours, ci) {
+                return;
+            }
+        }
         let (cp, cmax, cmin) = (self.cur_pos, self.cur_pos_max, self.cur_pos_min);
         let inn = self.inner;
         // dir 0
@@ -327,6 +377,73 @@ impl SpW {
             }
             i += 1;
         }
+    }
+
+    /// `skip`: `add_local_terrain` visiting only the contours of the (at most two) cross-axis buckets the window
+    /// touches. Same start index, same overlap test, same break, same order (bucket lists are in table order and
+    /// are merged), and a contour outside those buckets cannot pass the overlap test (ContourIndex). Returns false,
+    /// having pushed nothing, when a precondition fails (the caller then scans).
+    #[cfg(feature = "skip")]
+    fn add_local_terrain_indexed(&mut self, contours: &[crate::tables::Tab<'_, ContourRow>; 4], ci: &ContourIndex) -> bool {
+        let (cp, cmax, cmin) = (self.cur_pos, self.cur_pos_max, self.cur_pos_min);
+        let inn = self.inner;
+        let mut k = 0;
+        while k < 4 {
+            if inn[k] > ci.d || inn[k] < -ci.d {
+                return false;
+            }
+            k += 1;
+        }
+        // (start predicate, last v[0], cross-axis window) per direction, as in the scan
+        let lo_hi = [(cmin.x, cmax.x), (cmin.y, cmax.y), (cmin.x, cmax.x), (cmin.y, cmax.y)];
+        let mut d = 0;
+        while d < 4 {
+            let (lo, hi) = lo_hi[d];
+            if lo < 0 || hi < lo || (hi >> ContourIndex::SHIFT) - (lo >> ContourIndex::SHIFT) > 1 {
+                return false;
+            }
+            d += 1;
+        }
+        let mut d = 0;
+        while d < 4 {
+            let c = contours[d];
+            let (start, last) = match d {
+                0 => (c.partition_point(|c| c.v[0] < cmin.y - inn[0] - 1), cp.y - inn[0] - 1),
+                1 => (c.partition_point(|c| !(cp.x - inn[1] < c.v[0])), cmax.x - inn[1] + 1),
+                2 => (c.partition_point(|c| !(cp.y - inn[2] < c.v[0])), cmax.y - inn[2] + 1),
+                _ => (c.partition_point(|c| c.v[0] < cmin.x - inn[3] - 1), cp.x - inn[3] - 1),
+            };
+            let (lo, hi) = lo_hi[d];
+            let (b0, b1) = ((lo >> ContourIndex::SHIFT) as usize, (hi >> ContourIndex::SHIFT) as usize);
+            let empty: &[u32] = &[];
+            let bl = &ci.buckets[d];
+            let la: &[u32] = if b0 < bl.len() { &bl[b0] } else { empty };
+            let lb: &[u32] = if b1 != b0 && b1 < bl.len() { &bl[b1] } else { empty };
+            let (mut ia, mut ib) = (la.partition_point(|&i| (i as usize) < start), lb.partition_point(|&i| (i as usize) < start));
+            loop {
+                let a = if ia < la.len() { la[ia] } else { u32::MAX };
+                let b = if ib < lb.len() { lb[ib] } else { u32::MAX };
+                let i = if a <= b { a } else { b };
+                if i == u32::MAX {
+                    break;
+                }
+                if a == i {
+                    ia += 1;
+                }
+                if b == i {
+                    ib += 1;
+                }
+                let e = c.at(i as usize);
+                if e.v[0] > last {
+                    break;
+                }
+                if e.v[1] + self.inf(e.flags) <= hi && e.v[2] + self.inf2(e.flags) >= lo {
+                    self.push_back_local_edge(d, e);
+                }
+            }
+            d += 1;
+        }
+        true
     }
 
     // bwgame.h:9690 pf_add_local_units
@@ -1087,10 +1204,7 @@ impl SpW {
 
     // bwgame.h:10196 pf_mark_visited
     fn mark_visited(&mut self, area: Rect) {
-        let mut next = 0usize;
-        while next < self.av_len && !(area.from.x < self.av[next].x) {
-            next += 1;
-        }
+        let mut next = self.av_upper_bound(area.from.x);
         let mut cur = if next > 0 { next - 1 } else { 0 };
         if area.from.x > self.av[cur].x {
             if self.av_len == SP_AREA_X_CAP {
@@ -1226,7 +1340,11 @@ impl SpW {
 
         self.le_len = [0; 4];
 
-        self.add_local_terrain(contours);
+        #[cfg(feature = "skip")]
+        let ci = g.t.map.contour_index;
+        #[cfg(not(feature = "skip"))]
+        let ci: Option<&ContourIndex> = None;
+        self.add_local_terrain(contours, ci);
         self.add_local_units(g, pf);
         if self.ovf {
             return;
@@ -1363,6 +1481,61 @@ struct SpBufs {
     w: SpW,
     nodes: [SpNode; SP_NODE_CAP],
     open: [u16; SP_OPEN_CAP],
+    /// `skip`: position -> node index for `nodes[1..nn]` (replaces the linear de-dup scan; see `PosIndex`)
+    #[cfg(feature = "skip")]
+    index: PosIndex,
+}
+
+/// Open-addressing map from node position to node index, entries valid only when `stamp == gen` (one `gen` per
+/// search, so nothing is cleared between searches). Exact replacement of the C++ linear `find` over
+/// `all_nodes[1..]`: a node is created only when its position is not found, so positions in `nodes[1..nn]` are
+/// unique and the first match is the only match; node positions never change after creation.
+#[cfg(feature = "skip")]
+struct PosIndex {
+    gen: u32,
+    stamp: [u32; PosIndex::N],
+    pos: [Xy; PosIndex::N],
+    node: [u16; PosIndex::N],
+}
+#[cfg(feature = "skip")]
+impl PosIndex {
+    const N: usize = 1024; // > 4x SP_NODE_CAP: short probe chains
+    fn new() -> Self {
+        PosIndex { gen: 0, stamp: [0; Self::N], pos: [Xy { x: 0, y: 0 }; Self::N], node: [0; Self::N] }
+    }
+    fn reset(&mut self) {
+        self.gen = self.gen.wrapping_add(1);
+        if self.gen == 0 {
+            self.stamp = [0; Self::N];
+            self.gen = 1;
+        }
+    }
+    #[inline(always)]
+    fn slot(p: Xy) -> usize {
+        ((p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77)).rotate_right(16) as usize & (Self::N - 1)
+    }
+    /// Node index with position `p`, or 0 (the start node is never indexed, as in the C++ search from `begin() + 1`).
+    #[inline(always)]
+    fn find(&self, p: Xy) -> usize {
+        let mut i = Self::slot(p);
+        while self.stamp[i] == self.gen {
+            if self.pos[i] == p {
+                return self.node[i] as usize;
+            }
+            i = (i + 1) & (Self::N - 1);
+        }
+        0
+    }
+    #[inline(always)]
+    fn insert(&mut self, p: Xy, n: usize) {
+        let mut i = Self::slot(p);
+        while self.stamp[i] == self.gen {
+            i = (i + 1) & (Self::N - 1);
+        }
+        self.stamp[i] = self.gen;
+        self.pos[i] = p;
+        self.node[i] = n as u16;
+    }
 }
 impl SpBufs {
     fn new() -> Self {
@@ -1391,6 +1564,8 @@ impl SpBufs {
             },
             nodes: [SpNode::new(); SP_NODE_CAP],
             open: [0u16; SP_OPEN_CAP],
+            #[cfg(feature = "skip")]
+            index: PosIndex::new(),
         }
     }
 }
@@ -1428,6 +1603,11 @@ fn find_short_path_in<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, tar
         let t = g.t;
         [t.map.contours[0], t.map.contours[1], t.map.contours[2], t.map.contours[3]]
     };
+    #[cfg(feature = "skip")]
+    let SpBufs { w, nodes, open, index } = b;
+    #[cfg(feature = "skip")]
+    index.reset();
+    #[cfg(not(feature = "skip"))]
     let SpBufs { w, nodes, open } = b;
     // every non-array field of `pf_search w` starts fresh (the arrays are only read below their lengths)
     w.target_unit = pf.target_unit;
@@ -1564,14 +1744,20 @@ fn find_short_path_in<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, tar
             }
             let total_cost = nodes[cur].total_cost.wrapping_add(cost);
             // linear search skipping the start node
+            #[cfg(feature = "skip")]
+            let found: usize = index.find(v.pos);
+            #[cfg(not(feature = "skip"))]
             let mut found: usize = 0;
-            let mut j = 1usize;
-            while j < nn {
-                if nodes[j].pos == v.pos {
-                    found = j;
-                    break;
+            #[cfg(not(feature = "skip"))]
+            {
+                let mut j = 1usize;
+                while j < nn {
+                    if nodes[j].pos == v.pos {
+                        found = j;
+                        break;
+                    }
+                    j += 1;
                 }
-                j += 1;
             }
             if found == 0 {
                 if nn == SP_NODE_CAP || open_len == SP_OPEN_CAP {
@@ -1596,6 +1782,8 @@ fn find_short_path_in<M: Mem>(g: &mut GameState<'_, M>, pf: &mut Pathfinder, tar
                 n.is_neighbor_region = region_pathfinder_flag(g, n.region) != 0;
                 n.is_goal = v.is_goal;
                 nodes[ni_] = n;
+                #[cfg(feature = "skip")]
+                index.insert(n.pos, ni_);
                 if !n.visited {
                     open[open_len] = ni_ as u16;
                     open_len += 1;

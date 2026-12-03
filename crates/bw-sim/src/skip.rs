@@ -24,10 +24,13 @@ pub struct SkipCache {
     /// Bumped whenever a `map::tile_visible` byte changes value (vision_fog_creep::reveal_sight_at, the fog reset).
     pub tv_epoch: u32,
     sprite: [SpriteKey; UNIT_CAP as usize],
+    /// Last known finder index of each unit's edges (x.from, x.to, y.from, y.to): only a hint, verified before use
+    /// (unit_finder::edge_reinsert).
+    pub finder_hint: [[u16; 4]; UNIT_CAP as usize],
 }
 impl SkipCache {
     pub const fn new() -> Self {
-        SkipCache { tv_epoch: 0, sprite: [NO_KEY; UNIT_CAP as usize] }
+        SkipCache { tv_epoch: 0, sprite: [NO_KEY; UNIT_CAP as usize], finder_hint: [[0; 4]; UNIT_CAP as usize] }
     }
 }
 

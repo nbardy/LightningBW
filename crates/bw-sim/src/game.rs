@@ -75,28 +75,20 @@ impl<'t, M: Mem> GameState<'t, M> {
     /// Element `i` of an array field (packed `32 / T::BITS` per word).
     #[inline(always)]
     pub fn get_at<T: Word>(&self, f: Fld<T>, slot: impl Into<u32>, i: u32) -> T {
-        let per = 32 / T::BITS;
         let r = Self::rec(f, slot.into());
-        let o = f.off.wrapping_add(i / per);
-        if per == 1 {
-            T::from_w(self.mem.rd2(r, o))
+        if T::BITS == 32 {
+            T::from_w(self.mem.rd2(r, f.off.wrapping_add(i)))
         } else {
-            let sh = (i % per) * T::BITS;
-            T::from_w((self.mem.rd2(r, o) >> sh) & ((1u32 << T::BITS) - 1))
+            T::from_w(self.mem.rd_sub(r, f.off, i, T::BITS))
         }
     }
     #[inline(always)]
     pub fn set_at<T: Word>(&mut self, f: Fld<T>, slot: impl Into<u32>, i: u32, v: T) {
-        let per = 32 / T::BITS;
         let r = Self::rec(f, slot.into());
-        let o = f.off.wrapping_add(i / per);
-        if per == 1 {
-            self.mem.wr2(r, o, v.to_w())
+        if T::BITS == 32 {
+            self.mem.wr2(r, f.off.wrapping_add(i), v.to_w())
         } else {
-            let sh = (i % per) * T::BITS;
-            let m = ((1u32 << T::BITS) - 1) << sh;
-            let old = self.mem.rd2(r, o);
-            self.mem.wr2(r, o, (old & !m) | ((v.to_w() << sh) & m));
+            self.mem.wr_sub(r, f.off, i, T::BITS, v.to_w())
         }
     }
     /// `[i32; 2]` field as `Xy` (positions, targets; fp8 fields give raw fp8).
